@@ -1,0 +1,22 @@
+[package]
+name = "riddle-core"
+version = "0.1.0"
+edition = "2021"
+description = "Hardware-agnostic core of RIDDLE: streaming vision-LLM oracle + handwriting synthesis + ink dissolve + memory. Ported from MaximeRivest/riddle."
+license = "MIT"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+png = "0.17"
+ab_glyph = "0.2"
+# HTTP + TLS for the OpenAI-compatible oracle backend. Pure Rust (rustls).
+ureq = { version = "2.10", default-features = false, features = ["tls"] }
+
+[features]
+android-jni = []
+
+[profile.release]
+strip = true
+lto = true

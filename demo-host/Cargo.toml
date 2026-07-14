@@ -1,0 +1,10 @@
+[package]
+name = "demo-host"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+riddle-core = { path = "../riddle-core" }
+minifb = "0.27"
+font8x8 = "0.3"
+arboard = "3"

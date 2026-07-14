@@ -1,0 +1,31 @@
+# Build artifacts
+**/target/
+**/build/
+**/.gradle/
+*.apk
+*.aab
+*.so
+
+# Local secrets / config (never commit)
+oracle.env
+key.txt
+*.local
+android/local.properties
+
+# Runtime data
+riddle-data/
+
+# Logs
+*.log
+
+# Local verification captures and the separately cloned upstream reference.
+artifacts/
+Riddle/
+riddle-report.html
+PLAN-verify-core.txt
+
+# macOS and local agent workspaces.
+.DS_Store
+.agents/
+.opencode/
+.scratch/
