@@ -84,3 +84,14 @@ Flutter/Dart SDK 不在本机环境中，因此未运行 `flutter analyze`、`fl
 3. 取消会停止本地事件，但无法撤回已经上传的页面；UI 必须在上传前获取同意。
 4. 需要用可控本地 HTTPS 测试服务器补齐真实 SSE、HTTP 错误、取消和队列背压集成测试。
 5. 安装 Flutter SDK 后补 Dart FFI、同意组件、写作页 PNG 导出与 Android 平板集成测试。
+
+## 交接状态
+
+- Rust C ABI 的流式请求 worker、事件轮询、取消与页面级云端同意机制已经完成；Flutter 当前仅呈现同意状态，尚未实际调用 FFI 或上传页面图像。
+- 本阶段没有使用真实 API Key、真实用户手写内容或外部模型服务进行端到端请求验证；后续联调应先使用本地 HTTPS/SSE mock 服务。
+- `flutter`/`dart` 以及 Rust 的 `rustfmt`、`clippy`、`llvm-cov` 组件在当前开发环境中不可用，因此 Flutter 静态检查、Widget 测试和 Rust 格式/覆盖率检查仍待补齐。
+- 迁移期间保留了既有 Android JNI 调用链；工作区内原有的 Android 源码、`HANDOFF.md`、`FLUTTER_MIGRATION_PLAN.md` 和 `.gitignore` 未被本阶段修改。
+
+## Git 检查点
+
+- `ae750cd feat: add consent-gated streaming FFI worker`：Phase 1 的 Rust worker、Flutter 同意界面、FFI 合约测试与阶段文档。

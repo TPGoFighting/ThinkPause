@@ -29,3 +29,9 @@ This iteration follows [`phase-1-streaming-worker.md`](../migration/phase-1-stre
 ## Verification gaps
 
 No numeric coverage is reported because `cargo llvm-cov` is not installed. Flutter/Dart is unavailable, so Flutter code received static review only, not analyzer or widget-test verification. A future local HTTPS fixture must exercise the actual SSE request path without using a user key or page.
+
+## Checkpoint and handoff
+
+- RED evidence comes from the FFI event, cancellation, and oversized-response tests added before the implementation; they respectively failed for missing event APIs, a missing cancellation API, or an incorrect text event.
+- GREEN checkpoint: `ae750cd feat: add consent-gated streaming FFI worker`.
+- No real remote request was executed. Tests use neither API keys nor handwritten page content; the next stage should use a local HTTPS/SSE mock to verify network streaming, cancellation, and backpressure end to end.
