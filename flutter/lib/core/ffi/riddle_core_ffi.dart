@@ -201,7 +201,9 @@ class RiddleCoreFfi implements ThinkPauseCore {
     }
     return using((arena) {
       final png = arena<Uint8>(submission.pngBytes.length);
-      png.asTypedList(submission.pngBytes.length).setAll(0, submission.pngBytes);
+      png
+          .asTypedList(submission.pngBytes.length)
+          .setAll(0, submission.pngBytes);
       final turnId = arena<Uint64>();
       _checkStatus(_submitPng(handle, png, submission.pngBytes.length, turnId));
       return turnId.value;
@@ -230,20 +232,21 @@ class RiddleCoreFfi implements ThinkPauseCore {
           throw const ThinkPauseCoreException('invalid_payload_length');
         }
         payload = arena<Uint8>(length);
-        status = _pollEvent(handle, event, payload, length, requiredPayloadLength);
+        status =
+            _pollEvent(handle, event, payload, length, requiredPayloadLength);
       }
       _checkStatus(status);
 
-      final payloadBytes = event.payloadLen == 0
+      final payloadBytes = event.ref.payloadLen == 0
           ? Uint8List(0)
-          : Uint8List.fromList(payload.asTypedList(event.payloadLen));
+          : Uint8List.fromList(payload.asTypedList(event.ref.payloadLen));
       return CoreEvent(
-        sequence: event.turnId,
-        kind: _eventKind(event.kind),
-        text: event.kind == _eventText && payloadBytes.isNotEmpty
+        sequence: event.ref.turnId,
+        kind: _eventKind(event.ref.kind),
+        text: event.ref.kind == _eventText && payloadBytes.isNotEmpty
             ? utf8.decode(payloadBytes)
             : null,
-        errorCode: event.kind == _eventFailed && payloadBytes.isNotEmpty
+        errorCode: event.ref.kind == _eventFailed && payloadBytes.isNotEmpty
             ? utf8.decode(payloadBytes)
             : null,
       );
@@ -285,14 +288,14 @@ class RiddleCoreFfi implements ThinkPauseCore {
     CoreConfiguration configuration,
   ) {
     final config = arena<_TpCoreConfig>();
-    config
+    config.ref
       ..apiVersion = _apiVersion
       ..cloudEnabled = configuration.cloudEnabled ? 1 : 0;
-    _writeBytes(config.baseUrl, arena, configuration.baseUrl);
-    _writeBytes(config.apiKey, arena, configuration.apiKey);
-    _writeBytes(config.model, arena, configuration.model);
-    _writeBytes(config.replyLanguage, arena, configuration.replyLanguage);
-    _writeBytes(config.replyLength, arena, configuration.replyLength);
+    _writeBytes(config.ref.baseUrl, arena, configuration.baseUrl);
+    _writeBytes(config.ref.apiKey, arena, configuration.apiKey);
+    _writeBytes(config.ref.model, arena, configuration.model);
+    _writeBytes(config.ref.replyLanguage, arena, configuration.replyLanguage);
+    _writeBytes(config.ref.replyLength, arena, configuration.replyLength);
     return config;
   }
 
@@ -322,21 +325,28 @@ class RiddleCoreFfi implements ThinkPauseCore {
   static void _checkStatus(int status) {
     if (status == _statusOk) return;
     switch (status) {
-      _statusInvalidArgument => throw const ThinkPauseCoreException(
+      case _statusInvalidArgument:
+        throw const ThinkPauseCoreException(
           'invalid_argument',
-        ),
-      _statusCloudDisabled => throw const ThinkPauseCoreException(
+        );
+      case _statusCloudDisabled:
+        throw const ThinkPauseCoreException(
           'cloud_disabled',
-        ),
-      _statusInternalError => throw const ThinkPauseCoreException(
+        );
+      case _statusInternalError:
+        throw const ThinkPauseCoreException(
           'internal_error',
-        ),
-      _statusNotReady => throw const ThinkPauseCoreException('not_ready'),
-      _statusTurnActive => throw const ThinkPauseCoreException('turn_active'),
-      _statusNoEvent => throw const ThinkPauseCoreException('unexpected_no_event'),
-      _statusBufferTooSmall =>
-        throw const ThinkPauseCoreException('unexpected_buffer_too_small'),
-      _ => throw const ThinkPauseCoreException('unknown_status'),
+        );
+      case _statusNotReady:
+        throw const ThinkPauseCoreException('not_ready');
+      case _statusTurnActive:
+        throw const ThinkPauseCoreException('turn_active');
+      case _statusNoEvent:
+        throw const ThinkPauseCoreException('unexpected_no_event');
+      case _statusBufferTooSmall:
+        throw const ThinkPauseCoreException('unexpected_buffer_too_small');
+      default:
+        throw const ThinkPauseCoreException('unknown_status');
     }
   }
 
