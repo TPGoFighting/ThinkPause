@@ -10,7 +10,7 @@ ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，
 
 Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Listener + CustomPainter`
 画布、Rust C ABI 的 Dart FFI 绑定与显式同意门控的 Oracle 会话协调器均已建立。
-真实画布 PNG 导出、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
+真实画布 PNG 导出已完成；生产 composition、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
 
 ## 已完成工作
 
@@ -39,9 +39,12 @@ Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Lis
   自动回合意图，不直接上传内容。
 - `OracleSessionController` 在明确同意前不会导出 PNG、配置或提交 FFI；新笔迹或页面释放会
   取消活动 native turn，旧事件不会影响新 revision。
-- Flutter 全量测试 29 项通过，行覆盖率 87.63%；详情见
+- `CanvasPageSubmissionExporter` 只捕获用户墨迹层，回复/预览和页面控件不进入 PNG；它不写
+  文件，且在 `toImage` 前限制物理像素比、边长和总像素预算。
+- Flutter 全量测试 36 项通过，行覆盖率 87.91%；详情见
   [Flutter 控制器 TDD](docs/testing/flutter-writing-document-controller.tdd.md) 与
-  [Oracle 会话 TDD](docs/testing/flutter-oracle-session-controller.tdd.md)。
+  [Oracle 会话 TDD](docs/testing/flutter-oracle-session-controller.tdd.md) 和
+  [画布 PNG 导出器 TDD](docs/testing/flutter-canvas-page-submission-exporter.tdd.md)。
 - 当前 Rust ABI v1 尚未提供回复笔画批读取；不要将本阶段误报为端到端自动手写回信。
 
 ### Android 构建、测试与产物

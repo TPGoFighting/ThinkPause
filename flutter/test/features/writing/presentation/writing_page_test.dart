@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:think_pause/features/writing/application/writing_document_controller.dart';
 import 'package:think_pause/features/writing/domain/ink_stroke.dart';
+import 'package:think_pause/features/writing/presentation/writing_canvas.dart';
 import 'package:think_pause/features/writing/presentation/writing_page.dart';
 
 void main() {
@@ -32,6 +33,38 @@ void main() {
     await tester.tap(find.widgetWithText(TextButton, '撤销'));
     await tester.pump();
     expect(controller.userStrokes, isEmpty);
+  });
+
+  testWidgets('keeps toolbar and oracle status outside the canvas boundary',
+      (tester) async {
+    final controller = WritingDocumentController();
+    final exportBoundary = WritingCanvasExportBoundary();
+    controller.addUserStroke(_stroke());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WritingPage(
+          controller: controller,
+          canvasExportBoundary: exportBoundary,
+        ),
+      ),
+    );
+
+    final boundary = find.byKey(exportBoundary.repaintBoundaryKey);
+    expect(boundary, findsOneWidget);
+    expect(find.bySemanticsLabel('手写画布'), findsOneWidget);
+    expect(
+      find.descendant(of: boundary, matching: find.byType(CustomPaint)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: boundary, matching: find.text('撤销')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: boundary, matching: find.text('归档')),
+      findsNothing,
+    );
+    controller.dispose();
   });
 
   testWidgets('requires visible confirmation before clearing controller ink',

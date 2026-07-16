@@ -6,9 +6,10 @@ import 'writing_canvas.dart';
 /// The local writing shell. Native export and oracle coordination are layered
 /// above this page after the document state and input boundaries are stable.
 class WritingPage extends StatefulWidget {
-  const WritingPage({super.key, this.controller});
+  const WritingPage({super.key, this.controller, this.canvasExportBoundary});
 
   final WritingDocumentController? controller;
+  final WritingCanvasExportBoundary? canvasExportBoundary;
 
   @override
   State<WritingPage> createState() => _WritingPageState();
@@ -17,23 +18,31 @@ class WritingPage extends StatefulWidget {
 class _WritingPageState extends State<WritingPage> {
   late WritingDocumentController _controller;
   late bool _ownsController;
+  late WritingCanvasExportBoundary _canvasExportBoundary;
 
   @override
   void initState() {
     super.initState();
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? WritingDocumentController();
+    _canvasExportBoundary =
+        widget.canvasExportBoundary ?? WritingCanvasExportBoundary();
   }
 
   @override
   void didUpdateWidget(covariant WritingPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller == widget.controller) return;
-    final previousController = _controller;
-    final previouslyOwned = _ownsController;
-    _ownsController = widget.controller == null;
-    _controller = widget.controller ?? WritingDocumentController();
-    if (previouslyOwned) previousController.dispose();
+    if (oldWidget.controller != widget.controller) {
+      final previousController = _controller;
+      final previouslyOwned = _ownsController;
+      _ownsController = widget.controller == null;
+      _controller = widget.controller ?? WritingDocumentController();
+      if (previouslyOwned) previousController.dispose();
+    }
+    if (oldWidget.canvasExportBoundary != widget.canvasExportBoundary) {
+      _canvasExportBoundary =
+          widget.canvasExportBoundary ?? WritingCanvasExportBoundary();
+    }
   }
 
   @override
@@ -113,6 +122,7 @@ class _WritingPageState extends State<WritingPage> {
             children: [
               Expanded(
                 child: WritingCanvas(
+                  exportBoundary: _canvasExportBoundary,
                   userStrokes: _controller.userStrokes,
                   replyStrokes: _controller.replyStrokes,
                   isEraser: _controller.isEraser,

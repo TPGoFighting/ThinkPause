@@ -4,6 +4,18 @@ import '../domain/ink_stroke.dart';
 
 const _eraseHitRadius = 18.0;
 
+/// Opaque-ish ownership token for the canvas-only export boundary.
+///
+/// A page and its canvas submission exporter must share this token rather
+/// than passing an arbitrary page-level key to the exporter.
+class WritingCanvasExportBoundary {
+  WritingCanvasExportBoundary() : _repaintBoundaryKey = GlobalKey();
+
+  final GlobalKey _repaintBoundaryKey;
+
+  GlobalKey get repaintBoundaryKey => _repaintBoundaryKey;
+}
+
 /// Low-latency handwriting input and rendering surface.
 ///
 /// Completed user ink is never retained here. The document controller owns all
@@ -12,6 +24,7 @@ const _eraseHitRadius = 18.0;
 class WritingCanvas extends StatefulWidget {
   const WritingCanvas({
     super.key,
+    this.exportBoundary,
     required this.userStrokes,
     required this.replyStrokes,
     required this.isEraser,
@@ -21,6 +34,7 @@ class WritingCanvas extends StatefulWidget {
 
   final List<InkStroke> userStrokes;
   final List<InkStroke> replyStrokes;
+  final WritingCanvasExportBoundary? exportBoundary;
   final bool isEraser;
   final ValueChanged<InkStroke> onStrokeCompleted;
   final ValueChanged<Iterable<int>> onEraseUserStrokeIndices;
@@ -140,15 +154,33 @@ class _WritingCanvasState extends State<WritingCanvas> {
         onPointerMove: _extendStroke,
         onPointerUp: _finishStroke,
         onPointerCancel: _cancelStroke,
-        child: RepaintBoundary(
-          child: CustomPaint(
-            painter: _InkPainter(
-              userStrokes: widget.userStrokes,
-              replyStrokes: widget.replyStrokes,
-              previewStrokes: previewStrokes,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              key: widget.exportBoundary?.repaintBoundaryKey,
+              child: CustomPaint(
+                key: const ValueKey('user-ink-layer'),
+                painter: _InkPainter(
+                  userStrokes: widget.userStrokes,
+                  replyStrokes: const [],
+                  previewStrokes: const [],
+                  paintBackground: true,
+                ),
+                child: const SizedBox.expand(),
+              ),
             ),
-            child: const SizedBox.expand(),
-          ),
+            CustomPaint(
+              key: const ValueKey('reply-ink-layer'),
+              painter: _InkPainter(
+                userStrokes: const [],
+                replyStrokes: widget.replyStrokes,
+                previewStrokes: previewStrokes,
+                paintBackground: false,
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ],
         ),
       ),
     );
@@ -160,15 +192,19 @@ class _InkPainter extends CustomPainter {
     required this.userStrokes,
     required this.replyStrokes,
     required this.previewStrokes,
+    required this.paintBackground,
   });
 
   final List<InkStroke> userStrokes;
   final List<InkStroke> replyStrokes;
   final List<InkStroke> previewStrokes;
+  final bool paintBackground;
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawColor(const Color(0xfffaf4e8), BlendMode.src);
+    if (paintBackground) {
+      canvas.drawColor(const Color(0xfffaf4e8), BlendMode.src);
+    }
     _paintStrokes(canvas, userStrokes, const Color(0xff28231f));
     _paintStrokes(canvas, replyStrokes, const Color(0xff725640));
     _paintStrokes(canvas, previewStrokes, const Color(0xff28231f));
@@ -201,5 +237,6 @@ class _InkPainter extends CustomPainter {
   bool shouldRepaint(covariant _InkPainter oldDelegate) =>
       oldDelegate.userStrokes != userStrokes ||
       oldDelegate.replyStrokes != replyStrokes ||
-      oldDelegate.previewStrokes != previewStrokes;
+      oldDelegate.previewStrokes != previewStrokes ||
+      oldDelegate.paintBackground != paintBackground;
 }
