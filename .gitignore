@@ -19,10 +19,10 @@ riddle-data/
 *.log
 
 # Local verification captures and the separately cloned upstream reference.
-artifacts/
-Riddle/
-riddle-report.html
-PLAN-verify-core.txt
+/artifacts/
+/Riddle/
+/riddle-report.html
+/PLAN-verify-core.txt
 
 # macOS and local agent workspaces.
 .DS_Store
