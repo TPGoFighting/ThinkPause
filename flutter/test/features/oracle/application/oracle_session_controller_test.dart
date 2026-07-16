@@ -272,6 +272,92 @@ void main() {
       expect(session.document.currentTurnId, isNull);
     });
 
+    test('cancels a turn returned after access was invalidated', () async {
+      final delayedTurn = Completer<int>();
+      final core = FakeThinkPauseCore(delayedTurn: delayedTurn);
+      final session = OracleSessionController(
+        core: core,
+        accessRepository:
+            FakeOracleAccessRepository(OracleAccess.granted(configuration())),
+        pageExporter: FakePageSubmissionExporter(),
+      );
+      addTearDown(session.dispose);
+      session.document.addUserStroke(strokeAt(8));
+
+      final pending = session.retryCurrentDocument();
+      await core.submitStarted.future;
+      await session.invalidateAccess();
+      delayedTurn.complete(15);
+      await pending;
+
+      expect(core.cancelledTurnIds, [15]);
+      expect(session.document.currentTurnId, isNull);
+    });
+
+    test('cancels an active turn when the same repository revokes access',
+        () async {
+      final core = FakeThinkPauseCore(turnIds: [16]);
+      final access = FakeOracleAccessRepository(
+        OracleAccess.granted(configuration(), version: 1),
+      );
+      final session = OracleSessionController(
+        core: core,
+        accessRepository: access,
+        pageExporter: FakePageSubmissionExporter(),
+      );
+      addTearDown(session.dispose);
+      session.document.addUserStroke(strokeAt(8));
+      await session.retryCurrentDocument();
+      access.access = const OracleAccess.denied(version: 2);
+
+      await session.pollOnce();
+
+      expect(core.cancelledTurnIds, [16]);
+      expect(session.document.currentTurnId, isNull);
+      expect(session.document.userStrokes, hasLength(1));
+    });
+
+    test('drops a poll event returned after the same repository revokes',
+        () async {
+      final delayedPoll = Completer<CoreEvent?>();
+      final core = FakeThinkPauseCore(
+        turnIds: [17],
+        delayedPoll: delayedPoll,
+      );
+      final access = FakeOracleAccessRepository(
+        OracleAccess.granted(configuration(), version: 1),
+      );
+      final session = OracleSessionController(
+        core: core,
+        accessRepository: access,
+        pageExporter: FakePageSubmissionExporter(),
+      );
+      addTearDown(session.dispose);
+      session.document.addUserStroke(strokeAt(8));
+      await session.retryCurrentDocument();
+
+      final polling = session.pollOnce();
+      await core.pollStarted.future;
+      access.access = const OracleAccess.denied(version: 2);
+      delayedPoll.complete(
+        const CoreEvent(
+          turnId: 17,
+          kind: CoreEventKind.replyStrokes,
+          strokes: [
+            ReplyStroke(
+              width: 2,
+              points: [ReplyPoint(x: 0.25, y: 0.5, pressure: 0.6)],
+            ),
+          ],
+        ),
+      );
+      await polling;
+
+      expect(core.cancelledTurnIds, [17]);
+      expect(session.document.currentTurnId, isNull);
+      expect(session.document.replyStrokes, isEmpty);
+    });
+
     test('disposes the core only after a late submission turn is cancelled',
         () async {
       final delayedTurn = Completer<int>();
@@ -347,6 +433,7 @@ class FakeThinkPauseCore implements ThinkPauseCore {
     this.submitError,
     this.delayedTurn,
     this.delayedCreate,
+    this.delayedPoll,
   })  : _turnIds = Queue<int>.of(turnIds),
         _events = Queue<CoreEvent>.of(events);
 
@@ -355,8 +442,10 @@ class FakeThinkPauseCore implements ThinkPauseCore {
   final Object? submitError;
   final Completer<int>? delayedTurn;
   final Completer<void>? delayedCreate;
+  final Completer<CoreEvent?>? delayedPoll;
   final submitStarted = Completer<void>();
   final createStarted = Completer<void>();
+  final pollStarted = Completer<void>();
   final List<CoreConfiguration> createdConfigurations = [];
   final List<CoreConfiguration> configurations = [];
   final List<PageSubmission> submissions = [];
@@ -386,8 +475,11 @@ class FakeThinkPauseCore implements ThinkPauseCore {
   }
 
   @override
-  Future<CoreEvent?> pollEvent() async =>
-      _events.isEmpty ? null : _events.removeFirst();
+  Future<CoreEvent?> pollEvent() async {
+    if (!pollStarted.isCompleted) pollStarted.complete();
+    if (delayedPoll != null) return delayedPoll!.future;
+    return _events.isEmpty ? null : _events.removeFirst();
+  }
 
   @override
   Future<int> submitPage(PageSubmission submission) async {

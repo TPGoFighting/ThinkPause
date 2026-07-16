@@ -10,7 +10,7 @@ ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，
 
 Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Listener + CustomPainter`
 画布、Rust C ABI 的 Dart FFI 绑定与显式同意门控的 Oracle 会话协调器均已建立。
-真实画布 PNG 导出已完成；生产 composition、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
+真实画布 PNG 导出与本地 Oracle 写作页 composition 已完成；真实访问仓库、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
 
 ## 已完成工作
 
@@ -41,11 +41,20 @@ Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Lis
   取消活动 native turn，旧事件不会影响新 revision。
 - `CanvasPageSubmissionExporter` 只捕获用户墨迹层，回复/预览和页面控件不进入 PNG；它不写
   文件，且在 `toImage` 前限制物理像素比、边长和总像素预算。
-- Flutter 全量测试 36 项通过，行覆盖率 87.91%；详情见
+- `OracleWritingSession` 与 `OracleWritingPage` 让页面、exporter 和会话控制器共享唯一画布
+  boundary；页面只接收调用方提供的 fake/未来 FFI core 与显式同意访问仓库。活动回合采用
+  单飞本地轮询，卸载会停止轮询、取消回合并释放 core。
+- `ThinkPauseApp` 仍只渲染本地 `WritingPage`，不保存或构造服务配置、令牌、真实 API Key，
+  因此当前 Flutter app 不会触发上传。
+- Flutter 全量测试 45 项通过，行覆盖率 88.33%；详情见
   [Flutter 控制器 TDD](docs/testing/flutter-writing-document-controller.tdd.md) 与
   [Oracle 会话 TDD](docs/testing/flutter-oracle-session-controller.tdd.md) 和
-  [画布 PNG 导出器 TDD](docs/testing/flutter-canvas-page-submission-exporter.tdd.md)。
+  [画布 PNG 导出器 TDD](docs/testing/flutter-canvas-page-submission-exporter.tdd.md) 与
+  [Oracle 写作页装配 TDD](docs/testing/flutter-oracle-writing-composition.tdd.md)。
 - 当前 Rust ABI v1 尚未提供回复笔画批读取；不要将本阶段误报为端到端自动手写回信。
+- 授权访问仓库目前是拉取式：页面在父级替换仓库时会调用 `invalidateAccess()` 取消活动回合
+  并保留用户笔迹；同一仓库实例的撤回会在下一次轮询前按版本失效。设置页仍应新增撤回通知，
+  以避免等待一个轮询周期。
 
 ### Android 构建、测试与产物
 
@@ -91,6 +100,7 @@ flowchart LR
 | 手写状态机与回复边界 | `riddle-core/src/diary.rs` |
 | 模型协议、视觉上传与 SSE | `riddle-core/src/oracle.rs` |
 | Flutter 迁移决策 | `FLUTTER_MIGRATION_PLAN.md` |
+| Flutter 本地页面装配检查点 | `docs/migration/phase-3-oracle-writing-composition-checkpoint.md` |
 
 ## 已知问题与技术债
 
@@ -114,7 +124,15 @@ flowchart LR
 
 ### 建议下一主线：Flutter Android 迁移（先不做 Web）
 
-#### Phase 0：先抽离跨平台 Rust 核心
+#### 下一小步：完成可撤回授权与 Rust FFI v2（先不接真实网络）
+
+1. 将 `OracleAccessRepository` 扩展为可观察的授权/配置变化边界，并在会话中实现
+   `invalidateAccess()`：撤回时取消活动回合、清除未完成回复、忽略旧事件；先补 fake 测试。
+2. 设计 Rust FFI v2 回复笔画批读取与受限事件边界，完成 Rust 单元测试和 Dart FFI fake。
+3. 以本地 HTTPS/SSE mock 做 Flutter 集成验证；在真实访问仓库与安全存储完成前，不接入
+   `ThinkPauseApp`。
+
+#### 后续：先抽离跨平台 Rust 核心
 
 1. 新增独立的 Rust C ABI 层，定义实例创建、配置、批量笔迹输入、提交、轮询事件、获取回复笔画和销毁接口。
 2. 保留 JNI 作为旧 Android 应用兼容层，但让 JNI 转调新的 C ABI，而不是继续直接拥有业务状态。

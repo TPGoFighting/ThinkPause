@@ -34,12 +34,12 @@ class WritingDocumentSnapshot {
 /// call [beginTurn] when it has assigned a native turn identifier.
 class WritingDocumentController extends ChangeNotifier {
   WritingDocumentController({
-    this.autoOracleDelay = const Duration(seconds: 2),
+    Duration autoOracleDelay = const Duration(seconds: 2),
     this.onAutoOracleDue,
     this.onTurnInvalidated,
-  });
+  }) : _autoOracleDelay = autoOracleDelay;
 
-  final Duration autoOracleDelay;
+  Duration _autoOracleDelay;
   final void Function(WritingDocumentSnapshot snapshot)? onAutoOracleDue;
   final void Function(int turnId)? onTurnInvalidated;
 
@@ -63,6 +63,7 @@ class WritingDocumentController extends ChangeNotifier {
   bool get isEraser => _isEraser;
   bool get canUndo => _userStrokes.isNotEmpty;
   bool get clearConfirmationPending => _clearConfirmationPending;
+  Duration get autoOracleDelay => _autoOracleDelay;
   int get revision => _revision;
   int? get currentTurnId => _activeTurnId;
   OracleState get oracleState => _oracleState;
@@ -140,6 +141,15 @@ class WritingDocumentController extends ChangeNotifier {
     _archiveState = ArchiveState.archived;
     notifyListeners();
     return true;
+  }
+
+  /// Updates the debounce without replacing the locally authored document.
+  void updateAutoOracleDelay(Duration delay) {
+    if (_autoOracleDelay == delay) return;
+    _autoOracleDelay = delay;
+    _autoOracleTimer?.cancel();
+    _autoOracleDeliveredRevision = null;
+    _scheduleAutoOracleIfNeeded();
   }
 
   bool beginTurn({required int turnId, required int revision}) {
@@ -231,7 +241,7 @@ class WritingDocumentController extends ChangeNotifier {
   void _scheduleAutoOracleIfNeeded() {
     if (_userStrokes.isEmpty) return;
     final scheduledRevision = _revision;
-    _autoOracleTimer = Timer(autoOracleDelay, () {
+    _autoOracleTimer = Timer(_autoOracleDelay, () {
       if (_disposed ||
           _userStrokes.isEmpty ||
           _revision != scheduledRevision ||

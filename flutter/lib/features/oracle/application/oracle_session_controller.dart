@@ -60,9 +60,11 @@ class OracleSessionController {
 
   final Map<int, Future<void>> _cancellations = {};
   final Map<int, Size> _turnSizes = {};
+  final Map<int, int> _turnAccessVersions = {};
   final Set<Future<void>> _inFlightOperations = {};
   Future<void> _coreQueue = Future.value();
   int? _submittingRevision;
+  int _accessEpoch = 0;
   bool _coreCreated = false;
   bool _disposed = false;
 
@@ -78,6 +80,21 @@ class OracleSessionController {
     );
   }
 
+  /// Stops an active native turn after consent or provider access changes.
+  ///
+  /// Local user handwriting is deliberately retained. A replacement access
+  /// repository may allow a future revision to submit, but no old reply is
+  /// allowed to remain visible or complete after invalidation.
+  Future<void> invalidateAccess() async {
+    _accessEpoch++;
+    final turnId = document.currentTurnId;
+    if (turnId == null) return;
+    _turnSizes.remove(turnId);
+    _turnAccessVersions.remove(turnId);
+    document.markNoResponse(turnId: turnId);
+    await _cancelTurn(turnId);
+  }
+
   /// Handles one debounced user-ink snapshot without crossing revisions.
   Future<void> submitSnapshot(WritingDocumentSnapshot snapshot) =>
       _trackOperation(() => _submitSnapshot(snapshot));
@@ -90,19 +107,22 @@ class OracleSessionController {
       return;
     }
     _submittingRevision = snapshot.revision;
+    final accessEpoch = _accessEpoch;
     try {
       final access = await _currentAccess();
-      if (!_matches(snapshot) || !access.allowsSubmission) return;
+      if (!_matchesAccess(snapshot, accessEpoch) || !access.allowsSubmission) {
+        return;
+      }
 
       final submission = await pageExporter.export(snapshot);
-      if (!_matches(snapshot)) return;
+      if (!_matchesAccess(snapshot, accessEpoch)) return;
       if (!_isValidSubmission(submission)) {
         document.markNoResponseForRevision(revision: snapshot.revision);
         return;
       }
 
       final verifiedAccess = await _currentAccess();
-      if (!_matches(snapshot) ||
+      if (!_matchesAccess(snapshot, accessEpoch) ||
           !verifiedAccess.allowsSubmission ||
           verifiedAccess.version != access.version) {
         return;
@@ -110,7 +130,7 @@ class OracleSessionController {
 
       final initialized = await _runCore(() async {
         final queuedAccess = await _currentAccess();
-        if (!_matches(snapshot) ||
+        if (!_matchesAccess(snapshot, accessEpoch) ||
             !queuedAccess.allowsSubmission ||
             queuedAccess.version != verifiedAccess.version) {
           return false;
@@ -123,12 +143,11 @@ class OracleSessionController {
         }
         return true;
       });
-      if (!initialized || !_matches(snapshot)) return;
-      if (!_matches(snapshot)) return;
+      if (!initialized || !_matchesAccess(snapshot, accessEpoch)) return;
 
       final turnId = await _runCore<int?>(() async {
         final queuedAccess = await _currentAccess();
-        if (!_matches(snapshot) ||
+        if (!_matchesAccess(snapshot, accessEpoch) ||
             !queuedAccess.allowsSubmission ||
             queuedAccess.version != verifiedAccess.version) {
           return null;
@@ -136,7 +155,10 @@ class OracleSessionController {
         return core.submitPage(submission);
       });
       if (turnId == null) return;
-      if (!_matches(snapshot) ||
+      final finalAccess = await _currentAccess();
+      if (!_matchesAccess(snapshot, accessEpoch) ||
+          !finalAccess.allowsSubmission ||
+          finalAccess.version != verifiedAccess.version ||
           !document.beginTurn(turnId: turnId, revision: snapshot.revision)) {
         await _cancelTurn(turnId);
         return;
@@ -145,6 +167,7 @@ class OracleSessionController {
         submission.logicalWidth,
         submission.logicalHeight,
       );
+      _turnAccessVersions[turnId] = verifiedAccess.version;
     } catch (_) {
       if (!_disposed) {
         document.markNoResponseForRevision(revision: snapshot.revision);
@@ -162,6 +185,19 @@ class OracleSessionController {
 
   Future<void> _pollOnce() async {
     if (_disposed) return;
+    final activeTurnId = document.currentTurnId;
+    if (activeTurnId == null) return;
+    final activeAccessVersion = _turnAccessVersions[activeTurnId];
+    try {
+      final access = await _currentAccess();
+      if (!access.allowsSubmission || access.version != activeAccessVersion) {
+        await _invalidateTurnForAccess(activeTurnId);
+        return;
+      }
+    } catch (_) {
+      await _invalidateTurnForAccess(activeTurnId);
+      return;
+    }
     CoreEvent? event;
     try {
       event = await _runCore(core.pollEvent);
@@ -170,6 +206,16 @@ class OracleSessionController {
       if (turnId != null) {
         _finishNoResponse(turnId);
       }
+      return;
+    }
+    try {
+      final access = await _currentAccess();
+      if (!access.allowsSubmission || access.version != activeAccessVersion) {
+        await _invalidateTurnForAccess(activeTurnId);
+        return;
+      }
+    } catch (_) {
+      await _invalidateTurnForAccess(activeTurnId);
       return;
     }
     if (_disposed || event == null || event.turnId != document.currentTurnId) {
@@ -189,6 +235,7 @@ class OracleSessionController {
         }
       case CoreEventKind.completed:
         _turnSizes.remove(event.turnId);
+        _turnAccessVersions.remove(event.turnId);
         if (document.replyStrokes.isEmpty) {
           document.markNoResponse(turnId: event.turnId);
         } else {
@@ -216,6 +263,9 @@ class OracleSessionController {
       !_disposed &&
       snapshot.revision == document.revision &&
       document.userStrokes.isNotEmpty;
+
+  bool _matchesAccess(WritingDocumentSnapshot snapshot, int accessEpoch) =>
+      _accessEpoch == accessEpoch && _matches(snapshot);
 
   bool _isValidSubmission(PageSubmission submission) =>
       submission.pngBytes.isNotEmpty &&
@@ -286,6 +336,14 @@ class OracleSessionController {
 
   void _finishNoResponse(int turnId) {
     _turnSizes.remove(turnId);
+    _turnAccessVersions.remove(turnId);
     document.markNoResponse(turnId: turnId);
+  }
+
+  Future<void> _invalidateTurnForAccess(int turnId) async {
+    _turnSizes.remove(turnId);
+    _turnAccessVersions.remove(turnId);
+    document.markNoResponse(turnId: turnId);
+    await _cancelTurn(turnId);
   }
 }
