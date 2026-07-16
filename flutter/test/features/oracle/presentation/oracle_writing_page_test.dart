@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -225,15 +226,168 @@ void main() {
     expect(page.controller!.currentTurnId, isNull);
     expect(page.controller!.userStrokes, hasLength(1));
   });
+
+  testWidgets('cancels immediately when the same repository emits revocation',
+      (tester) async {
+    final core = FakeThinkPauseCore();
+    final access = ObservableOracleAccessRepository(
+      const OracleAccess.granted(configuration, version: 1),
+    );
+    addTearDown(access.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OracleWritingPage(
+          core: core,
+          accessRepository: access,
+          autoOracleDelay: const Duration(milliseconds: 1),
+          pollingInterval: const Duration(days: 1),
+        ),
+      ),
+    );
+    final page = tester.widget<WritingPage>(find.byType(WritingPage));
+    page.controller!.addUserStroke(stroke());
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(page.controller!.currentTurnId, 1);
+
+    access.update(const OracleAccess.denied(version: 2));
+    await tester.pump();
+
+    expect(core.cancelledTurnIds, [1]);
+    expect(page.controller!.currentTurnId, isNull);
+    expect(page.controller!.userStrokes, hasLength(1));
+  });
+
+  testWidgets('fails closed when the same repository stream closes',
+      (tester) async {
+    final core = FakeThinkPauseCore();
+    final access = ObservableOracleAccessRepository(
+      const OracleAccess.granted(configuration, version: 1),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OracleWritingPage(
+          core: core,
+          accessRepository: access,
+          autoOracleDelay: const Duration(milliseconds: 1),
+          pollingInterval: const Duration(days: 1),
+        ),
+      ),
+    );
+    final page = tester.widget<WritingPage>(find.byType(WritingPage));
+    page.controller!.addUserStroke(stroke());
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    await access.dispose();
+    await tester.pump();
+
+    expect(core.cancelledTurnIds, [1]);
+    expect(page.controller!.currentTurnId, isNull);
+    expect(page.controller!.userStrokes, hasLength(1));
+  });
+
+  testWidgets('rebinds observable access events after repository replacement',
+      (tester) async {
+    final core = FakeThinkPauseCore();
+    final oldAccess = ObservableOracleAccessRepository(
+      const OracleAccess.granted(configuration, version: 1),
+    );
+    final newAccess = ObservableOracleAccessRepository(
+      const OracleAccess.granted(configuration, version: 2),
+    );
+    addTearDown(oldAccess.dispose);
+    addTearDown(newAccess.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OracleWritingPage(
+          core: core,
+          accessRepository: oldAccess,
+          autoOracleDelay: const Duration(milliseconds: 1),
+          pollingInterval: const Duration(days: 1),
+        ),
+      ),
+    );
+    final page = tester.widget<WritingPage>(find.byType(WritingPage));
+    page.controller!.addUserStroke(stroke());
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: OracleWritingPage(
+          core: core,
+          accessRepository: newAccess,
+          autoOracleDelay: const Duration(milliseconds: 1),
+          pollingInterval: const Duration(days: 1),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(core.cancelledTurnIds, [1]);
+
+    page.controller!.addUserStroke(stroke());
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    expect(page.controller!.currentTurnId, 1);
+
+    oldAccess.update(const OracleAccess.denied(version: 3));
+    await tester.pump();
+    expect(core.cancelledTurnIds, [1]);
+
+    newAccess.update(const OracleAccess.denied(version: 3));
+    await tester.pump();
+    expect(core.cancelledTurnIds, [1, 1]);
+  });
 }
 
 class FakeOracleAccessRepository implements OracleAccessRepository {
   FakeOracleAccessRepository(this.access);
 
   final OracleAccess access;
+  final _changes = StreamController<OracleAccess>.broadcast();
+
+  @override
+  Stream<OracleAccess> get changes => _changes.stream;
 
   @override
   Future<OracleAccess> currentAccess() async => access;
+}
+
+class ObservableOracleAccessRepository implements OracleAccessRepository {
+  ObservableOracleAccessRepository(this.access);
+
+  OracleAccess access;
+  final _changes = StreamController<OracleAccess>.broadcast();
+
+  @override
+  Stream<OracleAccess> get changes => _changes.stream;
+
+  @override
+  Future<OracleAccess> currentAccess() async => access;
+
+  void update(OracleAccess next) {
+    access = next;
+    _changes.add(next);
+  }
+
+  Future<void> dispose() => _changes.close();
 }
 
 class FakeThinkPauseCore implements ThinkPauseCore {

@@ -358,6 +358,60 @@ void main() {
       expect(session.document.replyStrokes, isEmpty);
     });
 
+    test('cancels immediately when the same repository emits replacement',
+        () async {
+      final core = FakeThinkPauseCore(turnIds: [18]);
+      final access = ObservableOracleAccessRepository(
+        OracleAccess.granted(configuration(), version: 1),
+      );
+      final session = OracleSessionController(
+        core: core,
+        accessRepository: access,
+        pageExporter: FakePageSubmissionExporter(),
+      );
+      addTearDown(() async {
+        await session.dispose();
+        await access.dispose();
+      });
+      session.document.addUserStroke(strokeAt(8));
+      await session.retryCurrentDocument();
+
+      access.update(const OracleAccess.denied(version: 2));
+      await Future<void>.delayed(Duration.zero);
+
+      expect(core.cancelledTurnIds, [18]);
+      expect(session.document.currentTurnId, isNull);
+      expect(session.document.userStrokes, hasLength(1));
+    });
+
+    test('refuses a new revision after its access stream closes', () async {
+      final core = FakeThinkPauseCore(turnIds: [19, 20]);
+      final exporter = FakePageSubmissionExporter();
+      final access = ObservableOracleAccessRepository(
+        OracleAccess.granted(configuration(), version: 1),
+      );
+      final session = OracleSessionController(
+        core: core,
+        accessRepository: access,
+        pageExporter: exporter,
+      );
+      addTearDown(() async {
+        await session.dispose();
+        await access.dispose();
+      });
+      session.document.addUserStroke(strokeAt(8));
+      await session.retryCurrentDocument();
+      await access.dispose();
+      await Future<void>.delayed(Duration.zero);
+
+      session.document.addUserStroke(strokeAt(32));
+      await session.retryCurrentDocument();
+
+      expect(core.cancelledTurnIds, [19]);
+      expect(core.submissions, hasLength(1));
+      expect(exporter.snapshots, hasLength(1));
+    });
+
     test('disposes the core only after a late submission turn is cancelled',
         () async {
       final delayedTurn = Completer<int>();
@@ -387,9 +441,29 @@ class FakeOracleAccessRepository implements OracleAccessRepository {
   FakeOracleAccessRepository(this.access);
 
   OracleAccess access;
+  final _changes = StreamController<OracleAccess>.broadcast();
+
+  @override
+  Stream<OracleAccess> get changes => _changes.stream;
 
   @override
   Future<OracleAccess> currentAccess() async => access;
+}
+
+class ObservableOracleAccessRepository extends FakeOracleAccessRepository {
+  ObservableOracleAccessRepository(super.access);
+
+  final _observableChanges = StreamController<OracleAccess>.broadcast();
+
+  @override
+  Stream<OracleAccess> get changes => _observableChanges.stream;
+
+  void update(OracleAccess next) {
+    access = next;
+    _observableChanges.add(next);
+  }
+
+  Future<void> dispose() => _observableChanges.close();
 }
 
 class FakePageSubmissionExporter implements PageSubmissionExporter {

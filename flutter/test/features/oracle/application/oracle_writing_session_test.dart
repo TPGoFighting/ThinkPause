@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,10 @@ class FakeOracleAccessRepository implements OracleAccessRepository {
   FakeOracleAccessRepository(this.access);
 
   final OracleAccess access;
+  final _changes = StreamController<OracleAccess>.broadcast();
+
+  @override
+  Stream<OracleAccess> get changes => _changes.stream;
 
   @override
   Future<OracleAccess> currentAccess() async => access;

@@ -35,4 +35,10 @@ class OracleAccess {
 /// consent or credentials are stored.
 abstract interface class OracleAccessRepository {
   Future<OracleAccess> currentAccess();
+
+  /// Emits a replacement snapshot after consent or provider configuration has
+  /// changed. Producers update [currentAccess] first and increase
+  /// [OracleAccess.version] for every replacement. The stream stays open for
+  /// the repository lifetime; an error or close is treated as unsafe access.
+  Stream<OracleAccess> get changes;
 }

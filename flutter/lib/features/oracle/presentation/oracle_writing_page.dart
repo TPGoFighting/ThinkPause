@@ -152,6 +152,7 @@ class _OracleWritingPageState extends State<OracleWritingPage> {
     _sessionGeneration++;
     final session = _session;
     _session = null;
+    unawaited(_currentAccessRepository.dispose());
     if (session != null) unawaited(_disposeSilently(session));
     super.dispose();
   }
@@ -176,12 +177,65 @@ class _OracleWritingPageState extends State<OracleWritingPage> {
 }
 
 class _CurrentOracleAccessRepository implements OracleAccessRepository {
-  _CurrentOracleAccessRepository(this._delegate);
+  _CurrentOracleAccessRepository(OracleAccessRepository delegate)
+      : _delegate = delegate {
+    _bindDelegateChanges(delegate);
+  }
 
   OracleAccessRepository _delegate;
+  final _changes = StreamController<OracleAccess>.broadcast();
+  StreamSubscription<OracleAccess>? _delegateChanges;
+  int _delegateGeneration = 0;
 
-  void replace(OracleAccessRepository delegate) => _delegate = delegate;
+  @override
+  Stream<OracleAccess> get changes => _changes.stream;
+
+  void replace(OracleAccessRepository delegate) {
+    _delegate = delegate;
+    unawaited(_delegateChanges?.cancel() ?? Future<void>.value());
+    _bindDelegateChanges(delegate);
+  }
 
   @override
   Future<OracleAccess> currentAccess() => _delegate.currentAccess();
+
+  void _bindDelegateChanges(OracleAccessRepository delegate) {
+    final generation = ++_delegateGeneration;
+    unawaited(_publishCurrentAccess(delegate, generation));
+    _delegateChanges = delegate.changes.listen(
+      (access) {
+        if (generation == _delegateGeneration) _changes.add(access);
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        if (generation == _delegateGeneration) {
+          _changes.addError(error, stackTrace);
+        }
+      },
+      onDone: () {
+        if (generation == _delegateGeneration) {
+          _changes.addError(StateError('oracle_access_stream_closed'));
+        }
+      },
+    );
+  }
+
+  Future<void> _publishCurrentAccess(
+    OracleAccessRepository delegate,
+    int generation,
+  ) async {
+    try {
+      final access = await delegate.currentAccess();
+      if (generation == _delegateGeneration) _changes.add(access);
+    } catch (error, stackTrace) {
+      if (generation == _delegateGeneration) {
+        _changes.addError(error, stackTrace);
+      }
+    }
+  }
+
+  Future<void> dispose() async {
+    _delegateGeneration++;
+    await _delegateChanges?.cancel();
+    await _changes.close();
+  }
 }

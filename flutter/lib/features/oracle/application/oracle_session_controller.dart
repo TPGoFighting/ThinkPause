@@ -41,6 +41,7 @@ class OracleSessionController {
       pageExporter: pageExporter,
       document: document,
     );
+    session._watchAccessChanges();
     return session;
   }
 
@@ -63,8 +64,10 @@ class OracleSessionController {
   final Map<int, int> _turnAccessVersions = {};
   final Set<Future<void>> _inFlightOperations = {};
   Future<void> _coreQueue = Future.value();
+  StreamSubscription<OracleAccess>? _accessChanges;
   int? _submittingRevision;
   int _accessEpoch = 0;
+  bool _accessStreamHealthy = true;
   bool _coreCreated = false;
   bool _disposed = false;
 
@@ -86,6 +89,7 @@ class OracleSessionController {
   /// repository may allow a future revision to submit, but no old reply is
   /// allowed to remain visible or complete after invalidation.
   Future<void> invalidateAccess() async {
+    if (_disposed) return;
     _accessEpoch++;
     final turnId = document.currentTurnId;
     if (turnId == null) return;
@@ -101,6 +105,7 @@ class OracleSessionController {
 
   Future<void> _submitSnapshot(WritingDocumentSnapshot snapshot) async {
     if (_disposed ||
+        !_accessStreamHealthy ||
         snapshot.revision != document.revision ||
         _submittingRevision == snapshot.revision ||
         document.currentTurnId != null) {
@@ -249,6 +254,7 @@ class OracleSessionController {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    final accessChangesCancellation = _accessChanges?.cancel();
     document.dispose();
     while (_inFlightOperations.isNotEmpty) {
       await Future.wait(_inFlightOperations.toList(growable: false));
@@ -256,11 +262,15 @@ class OracleSessionController {
     while (_cancellations.isNotEmpty) {
       await Future.wait(_cancellations.values.toList(growable: false));
     }
+    if (accessChangesCancellation != null) {
+      unawaited(accessChangesCancellation);
+    }
     await _runCore(core.dispose);
   }
 
   bool _matches(WritingDocumentSnapshot snapshot) =>
       !_disposed &&
+      _accessStreamHealthy &&
       snapshot.revision == document.revision &&
       document.userStrokes.isNotEmpty;
 
@@ -278,6 +288,22 @@ class OracleSessionController {
       submission.logicalHeight <= 16384;
 
   Future<OracleAccess> _currentAccess() => accessRepository.currentAccess();
+
+  void _watchAccessChanges() {
+    _accessChanges = accessRepository.changes.listen(
+      (_) {
+        _accessStreamHealthy = true;
+        unawaited(_trackOperation(invalidateAccess));
+      },
+      onError: (Object _, StackTrace __) => _failClosedAccessStream(),
+      onDone: _failClosedAccessStream,
+    );
+  }
+
+  void _failClosedAccessStream() {
+    _accessStreamHealthy = false;
+    unawaited(_trackOperation(invalidateAccess));
+  }
 
   Future<void> _cancelTurn(int turnId) {
     final pending = _cancellations[turnId];

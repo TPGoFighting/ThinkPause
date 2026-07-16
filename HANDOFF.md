@@ -10,7 +10,7 @@ ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，
 
 Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Listener + CustomPainter`
 画布、Rust C ABI 的 Dart FFI 绑定与显式同意门控的 Oracle 会话协调器均已建立。
-真实画布 PNG 导出与本地 Oracle 写作页 composition 已完成；真实访问仓库、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
+真实画布 PNG 导出、本地 Oracle 写作页 composition 与可观察授权边界已完成；真实访问仓库、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
 
 ## 已完成工作
 
@@ -46,11 +46,14 @@ Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Lis
   单飞本地轮询，卸载会停止轮询、取消回合并释放 core。
 - `ThinkPauseApp` 仍只渲染本地 `WritingPage`，不保存或构造服务配置、令牌、真实 API Key，
   因此当前 Flutter app 不会触发上传。
-- Flutter 全量测试 45 项通过，行覆盖率 88.33%；详情见
+- `OracleAccessRepository.changes` 让同一仓库实例的授权/配置替换即时失效会话；流 error/close
+  会持续拒绝新提交，直到可信 replacement snapshot 到达。该流不包含 API Key、PNG 或笔迹数据。
+- Flutter 全量测试 50 项通过，行覆盖率 88.35%；详情见
   [Flutter 控制器 TDD](docs/testing/flutter-writing-document-controller.tdd.md) 与
   [Oracle 会话 TDD](docs/testing/flutter-oracle-session-controller.tdd.md) 和
   [画布 PNG 导出器 TDD](docs/testing/flutter-canvas-page-submission-exporter.tdd.md) 与
-  [Oracle 写作页装配 TDD](docs/testing/flutter-oracle-writing-composition.tdd.md)。
+  [Oracle 写作页装配 TDD](docs/testing/flutter-oracle-writing-composition.tdd.md) 与
+  [可观察授权 TDD](docs/testing/flutter-observable-oracle-access.tdd.md)。
 - 当前 Rust ABI v1 尚未提供回复笔画批读取；不要将本阶段误报为端到端自动手写回信。
 - 授权访问仓库目前是拉取式：页面在父级替换仓库时会调用 `invalidateAccess()` 取消活动回合
   并保留用户笔迹；同一仓库实例的撤回会在下一次轮询前按版本失效。设置页仍应新增撤回通知，
@@ -101,6 +104,7 @@ flowchart LR
 | 模型协议、视觉上传与 SSE | `riddle-core/src/oracle.rs` |
 | Flutter 迁移决策 | `FLUTTER_MIGRATION_PLAN.md` |
 | Flutter 本地页面装配检查点 | `docs/migration/phase-3-oracle-writing-composition-checkpoint.md` |
+| 可观察授权边界检查点 | `docs/migration/phase-4-observable-oracle-access-checkpoint.md` |
 
 ## 已知问题与技术债
 
