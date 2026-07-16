@@ -141,7 +141,11 @@ impl CoreSession {
         if self.active_turn.is_some() {
             return Err(());
         }
-        self.active_turn = Some(ActiveTurn { id: turn_id, receiver, thinking_pending: true });
+        self.active_turn = Some(ActiveTurn {
+            id: turn_id,
+            receiver,
+            thinking_pending: true,
+        });
         Ok(())
     }
 
@@ -213,7 +217,10 @@ impl CoreSession {
     }
 
     fn consume_prepared_event(&mut self) -> QueuedEvent {
-        let event = self.prepared_event.take().expect("event prepared before consumption");
+        let event = self
+            .prepared_event
+            .take()
+            .expect("event prepared before consumption");
         if matches!(event.kind, TP_EVENT_COMPLETED | TP_EVENT_FAILED) {
             self.active_turn = None;
         }
@@ -253,11 +260,15 @@ unsafe fn utf8_input(slice: TpByteSlice, max_len: usize) -> Result<String, ()> {
     if bytes.len() > max_len {
         return Err(());
     }
-    std::str::from_utf8(bytes).map(str::to_owned).map_err(|_| ())
+    std::str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|_| ())
 }
 
 fn has_control_or_space(value: &str) -> bool {
-    value.chars().any(|character| character.is_whitespace() || character.is_control())
+    value
+        .chars()
+        .any(|character| character.is_whitespace() || character.is_control())
 }
 
 fn valid_model(value: &str) -> bool {
@@ -466,14 +477,20 @@ pub unsafe extern "C" fn tp_core_poll_event(
     required_payload_len: *mut usize,
 ) -> i32 {
     ffi_status(|| {
-        if handle.is_null() || event.is_null() || required_payload_len.is_null()
+        if handle.is_null()
+            || event.is_null()
+            || required_payload_len.is_null()
             || (payload.is_null() && payload_capacity != 0)
         {
             return TP_STATUS_INVALID_ARGUMENT;
         }
         // SAFETY: Pointers were checked and are output-only for this call.
         unsafe {
-            *event = TpCoreEvent { kind: TP_EVENT_NONE, turn_id: 0, payload_len: 0 };
+            *event = TpCoreEvent {
+                kind: TP_EVENT_NONE,
+                turn_id: 0,
+                payload_len: 0,
+            };
             *required_payload_len = 0;
         }
         // SAFETY: Caller guarantees exclusive access to a live handle.
@@ -602,11 +619,26 @@ mod tests {
         let config = TpCoreConfig {
             api_version: TP_CORE_API_VERSION,
             cloud_enabled: 0,
-            base_url: TpByteSlice { ptr: std::ptr::null(), len: 0 },
-            api_key: TpByteSlice { ptr: std::ptr::null(), len: 0 },
-            model: TpByteSlice { ptr: std::ptr::null(), len: 0 },
-            reply_language: TpByteSlice { ptr: std::ptr::null(), len: 0 },
-            reply_length: TpByteSlice { ptr: std::ptr::null(), len: 0 },
+            base_url: TpByteSlice {
+                ptr: std::ptr::null(),
+                len: 0,
+            },
+            api_key: TpByteSlice {
+                ptr: std::ptr::null(),
+                len: 0,
+            },
+            model: TpByteSlice {
+                ptr: std::ptr::null(),
+                len: 0,
+            },
+            reply_language: TpByteSlice {
+                ptr: std::ptr::null(),
+                len: 0,
+            },
+            reply_length: TpByteSlice {
+                ptr: std::ptr::null(),
+                len: 0,
+            },
         };
 
         // SAFETY: Every empty slice uses the ABI's allowed null + zero form.
@@ -631,7 +663,10 @@ mod tests {
 
         assert!(handle.session.begin_with_receiver(73, receiver).is_ok());
         let (_, second_receiver) = sync_channel(1);
-        assert!(handle.session.begin_with_receiver(74, second_receiver).is_err());
+        assert!(handle
+            .session
+            .begin_with_receiver(74, second_receiver)
+            .is_err());
 
         let replacement = enabled_ffi_config();
         // SAFETY: The stack-backed opaque handle and FFI config are valid for
@@ -824,6 +859,72 @@ mod tests {
     }
 
     #[test]
+    fn worker_error_becomes_a_small_stable_failure_event() {
+        let (sender, receiver) = sync_channel(1);
+        let mut handle = TpCoreHandle {
+            session: CoreSession::new_for_test(enabled_core_config()),
+        };
+        assert!(handle.session.begin_with_receiver(111, receiver).is_ok());
+
+        let mut event = empty_event();
+        let mut required_payload_len = 0;
+        // SAFETY: Consume the deterministic thinking event before injecting
+        // the provider error produced by the HTTPS worker.
+        assert_eq!(
+            unsafe {
+                tp_core_poll_event(
+                    &mut handle,
+                    &mut event,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut required_payload_len,
+                )
+            },
+            TP_STATUS_OK
+        );
+
+        sender
+            .send(Err("http 503: fixture down".to_owned()))
+            .expect("test receiver stays active");
+        drop(sender);
+
+        event = empty_event();
+        required_payload_len = 0;
+        // SAFETY: A null payload is valid while discovering a failure's stable
+        // payload size; the provider's error body must not cross the C ABI.
+        assert_eq!(
+            unsafe {
+                tp_core_poll_event(
+                    &mut handle,
+                    &mut event,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut required_payload_len,
+                )
+            },
+            TP_STATUS_BUFFER_TOO_SMALL
+        );
+        assert_eq!(event.kind, TP_EVENT_FAILED);
+        assert_eq!(required_payload_len, b"request_failed".len());
+
+        let mut payload = vec![0; required_payload_len];
+        // SAFETY: The payload buffer has exactly the reported capacity.
+        assert_eq!(
+            unsafe {
+                tp_core_poll_event(
+                    &mut handle,
+                    &mut event,
+                    payload.as_mut_ptr(),
+                    payload.len(),
+                    &mut required_payload_len,
+                )
+            },
+            TP_STATUS_OK
+        );
+        assert_eq!(payload, b"request_failed");
+    }
+
+    #[test]
     fn cancelling_an_active_turn_drops_future_events_and_allows_reconfiguration() {
         let (_, receiver) = sync_channel(1);
         let mut handle = TpCoreHandle {
@@ -836,7 +937,10 @@ mod tests {
 
         let replacement = enabled_ffi_config();
         // SAFETY: Cancellation releases the active-turn guard before config replacement.
-        assert_eq!(unsafe { tp_core_configure(&mut handle, &replacement) }, TP_STATUS_OK);
+        assert_eq!(
+            unsafe { tp_core_configure(&mut handle, &replacement) },
+            TP_STATUS_OK
+        );
 
         let mut event = empty_event();
         let mut required_payload_len = 0;

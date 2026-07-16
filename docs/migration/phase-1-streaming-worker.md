@@ -70,26 +70,29 @@ sequenceDiagram
 
 | 命令 | 结果 |
 |---|---|
-| `cd riddle-core && cargo test` | 40 项通过（32 单元 + 8 集成）。 |
-| `cd riddle-core && cargo test --features android-jni` | 41 项通过，包含原 JNI 像素打包测试。 |
+| `cd riddle-core && cargo test` | 46 项通过（38 单元 + 8 集成）。 |
+| `cd riddle-core && cargo test --features android-jni` | 47 项通过，包含原 JNI 像素打包测试。 |
 | `cd riddle-core && cargo build --release` | 成功；导出 `tp_core_create/configure/submit_png/poll_event/cancel/destroy`。 |
 | `cd android && JAVA_HOME=… ./gradlew :app:testDebugUnitTest` | 成功；旧 Android 应用未回归。 |
+| `cd riddle-core && rustfmt --check src/oracle.rs src/ffi.rs` | 成功；仅检查本阶段改动文件，避免重写既有格式差异。 |
+| `cd riddle-core && cargo clippy -- -D warnings …` | 成功；对既有的 6 类基线告警作显式豁免，其余告警视为错误。 |
+| `cd riddle-core && cargo llvm-cov --fail-under-lines 80` | 未达标：全仓行覆盖率 62.13%，主要未覆盖代码在未触碰的 UI/绘制模块。 |
 
-Flutter/Dart SDK 不在本机环境中，因此未运行 `flutter analyze`、`flutter test` 或设备端测试。Rust 的 `rustfmt`、`clippy` 与覆盖率组件也尚未安装。
+Flutter/Dart SDK 不在本机环境中，因此未运行 `flutter analyze`、`flutter test` 或设备端测试。Rust 的 `rustfmt`、`clippy`、`llvm-tools-preview` 和 `cargo-llvm-cov` 已安装并完成上述检查。
 
 ## 已知限制与下一步
 
 1. Flutter 尚未实现 PNG 导出、安全存储和配置表单，尚未调用实际 Rust 工作器。
 2. 当前只返回文本事件；回复的逻辑笔画路径和 Flutter 逐笔动画仍未实现。
 3. 取消会停止本地事件，但无法撤回已经上传的页面；UI 必须在上传前获取同意。
-4. 需要用可控本地 HTTPS 测试服务器补齐真实 SSE、HTTP 错误、取消和队列背压集成测试。
+4. 已用可控本地 HTTPS/SSE mock 覆盖真实 PNG 请求、SSE 文本顺序、HTTP 错误与有界队列背压（见 [`phase-1-local-https-sse.tdd.md`](../testing/phase-1-local-https-sse.tdd.md)）。仍需让 mock 驱动进行中的 `tp_core_cancel` 联调；现有 C ABI 单元测试已覆盖取消后的事件丢弃与重新配置。
 5. 安装 Flutter SDK 后补 Dart FFI、同意组件、写作页 PNG 导出与 Android 平板集成测试。
 
 ## 交接状态
 
 - Rust C ABI 的流式请求 worker、事件轮询、取消与页面级云端同意机制已经完成；Flutter 当前仅呈现同意状态，尚未实际调用 FFI 或上传页面图像。
 - 本阶段没有使用真实 API Key、真实用户手写内容或外部模型服务进行端到端请求验证；后续联调应先使用本地 HTTPS/SSE mock 服务。
-- `flutter`/`dart` 以及 Rust 的 `rustfmt`、`clippy`、`llvm-cov` 组件在当前开发环境中不可用，因此 Flutter 静态检查、Widget 测试和 Rust 格式/覆盖率检查仍待补齐。
+- `flutter`/`dart` 仍不可用，因此 Flutter 静态检查、Widget 测试和设备端测试仍待补齐。Rust 工具链已安装；全仓覆盖率基线为 62.13%，尚未达到 TDD 目标的 80%。
 - 迁移期间保留了既有 Android JNI 调用链；工作区内原有的 Android 源码、`HANDOFF.md`、`FLUTTER_MIGRATION_PLAN.md` 和 `.gitignore` 未被本阶段修改。
 
 ## Git 检查点

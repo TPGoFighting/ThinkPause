@@ -14,6 +14,12 @@ ab_glyph = "0.2"
 # HTTP + TLS for the OpenAI-compatible oracle backend. Pure Rust (rustls).
 ureq = { version = "2.10", default-features = false, features = ["tls"] }
 
+[dev-dependencies]
+# Test-only localhost HTTPS/SSE fixture. This certificate is generated in
+# memory per test and trusted only by the fixture's injected client agent.
+rcgen = "0.14"
+rustls = { version = "0.23.41", default-features = false, features = ["std", "ring"] }
+
 [features]
 android-jni = []
 
