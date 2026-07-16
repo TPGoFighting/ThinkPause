@@ -54,5 +54,4 @@ handwriting tests.
 ## Checkpoints
 
 - RED checkpoint: `7eaafdf test: add FFI contract reproducer`
-- GREEN checkpoint: recorded after this document's verification in the
-  implementation commit.
+- GREEN checkpoint: `ceb7748 feat: add Flutter FFI migration foundation`
