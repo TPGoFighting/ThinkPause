@@ -7,6 +7,9 @@
 **关联方案：** [`FLUTTER_MIGRATION_PLAN.md`](../../FLUTTER_MIGRATION_PLAN.md)
 **测试证据：** [`docs/testing/flutter-ffi-foundation.tdd.md`](../testing/flutter-ffi-foundation.tdd.md)
 
+> 后续 Phase 1 已实现显式 HTTP 配置、轮询文本事件和取消边界；以
+> [`phase-1-streaming-worker.md`](phase-1-streaming-worker.md) 为准。
+
 ## 本阶段目标
 
 将 Flutter 与 Rust 的跨平台边界从 Android 专属 JNI 中抽离出来，同时不破坏现有 Java `SurfaceView` 应用。Phase 0 只建立可测试的 ABI、Flutter 宿主基础和安全失败语义；不会上传手写页、不会读取或保存 API Key，也不会启动模型请求。

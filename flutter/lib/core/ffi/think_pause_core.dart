@@ -11,6 +11,10 @@ abstract interface class ThinkPauseCore {
   /// The host must enforce explicit, revocable cloud consent before this call.
   Future<int> submitPage(PageSubmission submission);
 
+  /// Stops delivering events for one submitted page. It cannot retract data
+  /// that a confirmed request has already transmitted to a cloud provider.
+  Future<void> cancel(int turnId);
+
   /// Polling avoids Rust callbacks on arbitrary native threads.
   Future<CoreEvent?> pollEvent();
 
@@ -21,6 +25,13 @@ abstract interface class ThinkPauseCore {
 class UnavailableThinkPauseCore implements ThinkPauseCore {
   @override
   Future<void> configure(CoreConfiguration configuration) {
+    return Future<void>.error(
+      UnsupportedError('The ThinkPause native core is not linked yet.'),
+    );
+  }
+
+  @override
+  Future<void> cancel(int turnId) {
     return Future<void>.error(
       UnsupportedError('The ThinkPause native core is not linked yet.'),
     );

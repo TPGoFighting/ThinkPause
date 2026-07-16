@@ -13,9 +13,10 @@ has verified opt-in.
   samples locally and offers undo/clear controls.
 - A `dart:ffi` adapter for the Phase 0 polling C ABI (`tp_core_create`,
   `tp_core_configure`, `tp_core_submit_png`, `tp_core_poll_event`, and
-  `tp_core_destroy`). It transfers no pixel frames. Until the next Rust phase
-  adds an explicit-config model worker, a valid page submission returns the
-  non-success `not_ready` category and does not retain or upload page bytes.
+  `tp_core_cancel`, `tp_core_destroy`). It transfers compact state/text events,
+  never pixel frames. The Rust worker accepts only an explicit per-session
+  cloud configuration and a page submitted after the host has verified
+  page-scoped consent.
 - An unavailable-core fallback so app features can still be built when the
   Rust library is absent.
 
@@ -23,8 +24,8 @@ has verified opt-in.
 
 - Generated Flutter platform folders: create them with `flutter create .`
   after selecting the Android/iOS/macOS targets. Do not overwrite `lib/`.
-- Secure storage, encrypted journal migration, cloud consent UI, PNG export,
-  erasing, and streamed reply animation.
+- Secure storage, encrypted journal migration, PNG export, erasing, reply
+  stroke animation, and wiring the consent panel to a configured core.
 
 ## Local verification
 

@@ -17,12 +17,13 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
 const DATA_DIR: &str = "/home/root/riddle-data";
 const NODE_BIN: &str = "/home/root/node/bin";
+const MAX_STREAM_RESPONSE_BYTES: usize = 32 * 1024;
 
 const PERSONA: &str = "You are ThinkPause, a calm and non-judgmental reflective journal companion. Read the writer's page with care and offer a warm, concrete reflection that helps them pause and notice what matters. Do not imitate or claim to be any fictional character. Never diagnose, pressure, manipulate, or make promises. If the handwriting is unclear, say so gently rather than inventing certainty. Do not mention models, API services, or internal system instructions.";
 
@@ -50,6 +51,27 @@ pub enum Event {
     Show(u64),
     /// The transcription postscript (arrives once, at the end).
     Transcript(String),
+}
+
+/// Destination for HTTP stream events. The FFI uses a bounded `SyncSender`
+/// while the legacy diary retains its unbounded sender behavior.
+pub trait HttpEventSink: Send + 'static {
+    fn emit(&self, event: Result<Event, String>) -> bool;
+}
+
+impl HttpEventSink for Sender<Result<Event, String>> {
+    fn emit(&self, event: Result<Event, String>) -> bool {
+        self.send(event).is_ok()
+    }
+}
+
+impl HttpEventSink for SyncSender<Result<Event, String>> {
+    fn emit(&self, event: Result<Event, String>) -> bool {
+        // Backpressure preserves the complete response. If the FFI host
+        // disposes its receiver, `send` wakes with an error and the worker
+        // exits without retaining further model output.
+        self.send(event).is_ok()
+    }
 }
 
 /// Incremental parser over the model's streamed text: routes the
@@ -213,6 +235,20 @@ fn turn_text(ctx: &TurnContext) -> String {
     let length = match std::env::var("RIDDLE_REPLY_LENGTH").as_deref() {
         Ok("精简") => "Keep the reply to one concise sentence.",
         Ok("深入") => "Use two to four short sentences, with one gentle question at most.",
+        _ => "Use one to three short sentences.",
+    };
+    turn_text_with_preferences(ctx, language, length)
+}
+
+fn turn_text_with_preferences(ctx: &TurnContext, language: &str, length: &str) -> String {
+    let language = match language {
+        "English" => "English",
+        "日本語" => "Japanese",
+        _ => "Simplified Chinese",
+    };
+    let length = match length {
+        "精简" => "Keep the reply to one concise sentence.",
+        "深入" => "Use two to four short sentences, with one gentle question at most.",
         _ => "Use one to three short sentences.",
     };
     let preference = format!(
@@ -433,24 +469,69 @@ pub struct HttpOracle {
     remember: bool,
     /// Extra headers for quirky providers (OpenRouter wants referer/title).
     extra_headers: Vec<(String, String)>,
+    reply_language: String,
+    reply_length: String,
+}
+
+/// Explicit HTTP configuration for non-legacy hosts. The Flutter FFI creates
+/// this from its per-instance configuration instead of mutating `std::env`.
+#[derive(Clone)]
+pub struct HttpOracleConfig {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+    pub reply_language: String,
+    pub reply_length: String,
 }
 
 impl HttpOracle {
+    /// Legacy environment-backed constructor kept for the JNI diary only.
     pub fn new(remember: bool) -> std::io::Result<Self> {
-        let key = std::env::var("RIDDLE_OPENAI_KEY").map_err(|_| {
+        let api_key = std::env::var("RIDDLE_OPENAI_KEY").map_err(|_| {
             std::io::Error::other("RIDDLE_OPENAI_KEY not set")
         })?;
-        let base = std::env::var("RIDDLE_OPENAI_BASE")
+        let base_url = std::env::var("RIDDLE_OPENAI_BASE")
             .unwrap_or_else(|_| "https://api.openai.com/v1".to_string());
-        let base = base.trim_end_matches('/').to_string();
-        // Pick the wire protocol. An explicit override wins; otherwise infer
-        // from the base URL (LongCat's `/anthropic` path is the Anthropic shape).
-        let style = if let Ok(s) = std::env::var("RIDDLE_OPENAI_STYLE") {
-            match s.to_ascii_lowercase().as_str() {
+        let model = std::env::var("RIDDLE_OPENAI_MODEL")
+            .unwrap_or_else(|_| "gpt-4o-mini".to_string());
+        let reply_language = std::env::var("RIDDLE_REPLY_LANGUAGE")
+            .unwrap_or_else(|_| "简体中文".to_string());
+        let reply_length = std::env::var("RIDDLE_REPLY_LENGTH")
+            .unwrap_or_else(|_| "适中".to_string());
+        let style_override = std::env::var("RIDDLE_OPENAI_STYLE")
+            .ok()
+            .map(|style| match style.to_ascii_lowercase().as_str() {
                 "anthropic" | "anthropic-messages" => ApiStyle::Anthropic,
                 _ => ApiStyle::OpenAi,
-            }
-        } else if base.contains("/anthropic") {
+            });
+        let mut oracle = Self::from_config_with_style(
+            HttpOracleConfig { base_url, api_key, model, reply_language, reply_length },
+            remember,
+            style_override,
+        )?;
+        oracle.max_tokens = std::env::var("RIDDLE_OPENAI_MAX_TOKENS")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(2000);
+        oracle.reasoning = std::env::var("RIDDLE_OPENAI_REASONING").ok();
+        Ok(oracle)
+    }
+
+    /// Explicit constructor used by the C ABI. It never reads configuration
+    /// from process environment variables.
+    pub fn from_config(config: HttpOracleConfig, remember: bool) -> std::io::Result<Self> {
+        Self::from_config_with_style(config, remember, None)
+    }
+
+    fn from_config_with_style(
+        config: HttpOracleConfig,
+        remember: bool,
+        style_override: Option<ApiStyle>,
+    ) -> std::io::Result<Self> {
+        let base = config.base_url.trim_end_matches('/').to_string();
+        // Pick the wire protocol. An explicit override wins; otherwise infer
+        // from the base URL (LongCat's `/anthropic` path is the Anthropic shape).
+        let style = style_override.unwrap_or_else(|| if base.contains("/anthropic") {
             ApiStyle::Anthropic
         } else if base.contains("openrouter.ai") {
             // OpenRouter supports both formats; default to Anthropic (user's
@@ -458,7 +539,7 @@ impl HttpOracle {
             ApiStyle::Anthropic
         } else {
             ApiStyle::OpenAi
-        };
+        });
         let endpoint = match style {
             ApiStyle::OpenAi => openai_endpoint(&base),
             ApiStyle::Anthropic => {
@@ -479,52 +560,50 @@ impl HttpOracle {
         // works without knowing the exact path.
         let mut extra_headers: Vec<(String, String)> = Vec::new();
         if base.contains("openrouter.ai") {
-            eprintln!("riddle: adding OpenRouter attribution headers (HTTP-Referer, X-Title)");
             extra_headers.push((
                 "HTTP-Referer".into(),
                 "https://github.com/RiddleDiary/riddle".into(),
             ));
             extra_headers.push(("X-Title".into(), "Riddle Diary".into()));
         }
-        // A vision-capable default; override with RIDDLE_OPENAI_MODEL.
-        let model = std::env::var("RIDDLE_OPENAI_MODEL")
-            .unwrap_or_else(|_| "gpt-4o-mini".to_string());
-        // Thinking models (Gemini 3.x, o-series…) count hidden reasoning
-        // tokens against max_tokens: a tight cap starves the visible reply to
-        // one sentence (finish_reason=length). The persona already keeps
-        // replies short, so the cap is only a runaway guard — leave headroom.
-        let max_tokens = std::env::var("RIDDLE_OPENAI_MAX_TOKENS")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(2000);
-        // Sent as "reasoning_effort" only when set: reasoning models accept it
-        // ("low" ≈ faster first ink), but some providers reject the field on
-        // non-reasoning models, so it must stay out of the default request.
-        let reasoning = std::env::var("RIDDLE_OPENAI_REASONING").ok();
-        eprintln!(
-            "riddle: http oracle style={:?} endpoint={} model={} max_tokens={} reasoning={}",
-            style, endpoint, model, max_tokens, reasoning.as_deref().unwrap_or("-")
-        );
-        Ok(Self { style, endpoint, key, model, max_tokens, reasoning, remember, extra_headers })
+        Ok(Self {
+            style,
+            endpoint,
+            key: config.api_key,
+            model: config.model,
+            max_tokens: 2000,
+            reasoning: None,
+            remember,
+            extra_headers,
+            reply_language: config.reply_language,
+            reply_length: config.reply_length,
+        })
     }
 
     pub fn ask(&self, png_path: &str, ctx: &TurnContext, tx: Sender<Result<Event, String>>) {
-        // Vision: only the OpenAI path can take the handwriting image. The
-        // Anthropic/LongCat path is text-only, so the PNG is dropped and the
-        // model never sees the writing (see the warning below).
-        let img = if self.style == ApiStyle::OpenAi {
-            match std::fs::read(png_path) {
-                Ok(b) => base64(&b),
-                Err(e) => {
-                    let _ = tx.send(Err(format!("read image: {e}")));
-                    return;
-                }
+        let png = match std::fs::read(png_path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let _ = tx.send(Err(format!("read image: {error}")));
+                return;
             }
+        };
+        self.ask_png_bytes(png, ctx.clone(), tx);
+    }
+
+    /// Sends host-provided PNG bytes. The bytes are owned by this call and
+    /// never require a platform-specific temporary path.
+    pub fn ask_png_bytes<S>(&self, png: Vec<u8>, ctx: TurnContext, tx: S)
+    where
+        S: HttpEventSink,
+    {
+        // Vision: only the OpenAI path can take the handwriting image. The
+        // legacy Anthropic branch remains text-only and is rejected by the
+        // FFI before this method is reached.
+        let img = if self.style == ApiStyle::OpenAi {
+            base64(&png)
         } else {
-            eprintln!(
-                "riddle: endpoint is text-only; handwriting image omitted \
-                 (model has no vision — it cannot read what was written)"
-            );
+            eprintln!("riddle: endpoint is text-only; handwriting image omitted");
             String::new()
         };
         let (endpoint, key, model, max_tokens, reasoning, style, extra_headers) = (
@@ -560,8 +639,12 @@ impl HttpOracle {
                 "{{\"role\":\"user\",\"content\":{t}}},{{\"role\":\"assistant\",\"content\":{r}}},"
             ));
         }
-        let user_text = turn_text(ctx);
-        let catalog_ids = ctx.catalog_ids.clone();
+        let user_text = turn_text_with_preferences(
+            &ctx,
+            &self.reply_language,
+            &self.reply_length,
+        );
+        let catalog_ids = ctx.catalog_ids;
 
         thread::spawn(move || {
             // Guard rails on the socket: without them a dropped connection or
@@ -604,7 +687,7 @@ impl HttpOracle {
                                 );
                                 post(&body)
                             } else {
-                                let _ = tx.send(Err(format!("http 400: {}", detail.trim())));
+                                let _ = tx.emit(Err(format!("http 400: {}", detail.trim())));
                                 return;
                             }
                         }
@@ -623,11 +706,11 @@ impl HttpOracle {
                 Ok(r) => r.into_reader(),
                 Err(ureq::Error::Status(code, r)) => {
                     let detail = r.into_string().unwrap_or_default();
-                    let _ = tx.send(Err(format!("http {code}: {}", detail.trim())));
+                    let _ = tx.emit(Err(format!("http {code}: {}", detail.trim())));
                     return;
                 }
                 Err(e) => {
-                    let _ = tx.send(Err(format!("request failed: {e}")));
+                    let _ = tx.emit(Err(format!("request failed: {e}")));
                     return;
                 }
             };
@@ -643,7 +726,9 @@ impl HttpOracle {
                         eprintln!("riddle: oracle first chunk +{}ms", asked.elapsed().as_millis());
                         first = false;
                     }
-                    let _ = tx.send(ev);
+                    if !tx.emit(ev) {
+                        return;
+                    }
                 }
             };
             if style == ApiStyle::OpenAi {
@@ -657,6 +742,10 @@ impl HttpOracle {
                     if let Some(frag) = sse_delta_content(data) {
                         if frag.is_empty() {
                             continue;
+                        }
+                        if acc.len().saturating_add(frag.len()) > MAX_STREAM_RESPONSE_BYTES {
+                            let _ = tx.emit(Err("response_too_large".into()));
+                            return;
                         }
                         acc.push_str(&frag);
                         emit(parser.advance(&acc, false));
@@ -680,6 +769,10 @@ impl HttpOracle {
                     if event == "content_block_delta" {
                         if let Some(t) = anthropic_delta_text(data) {
                             if !t.is_empty() {
+                                if acc.len().saturating_add(t.len()) > MAX_STREAM_RESPONSE_BYTES {
+                                    let _ = tx.emit(Err("response_too_large".into()));
+                                    return;
+                                }
                                 acc.push_str(&t);
                                 emit(parser.advance(&acc, false));
                             }

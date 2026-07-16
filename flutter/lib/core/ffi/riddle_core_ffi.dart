@@ -17,8 +17,13 @@ const _statusBufferTooSmall = 3;
 const _statusCloudDisabled = 4;
 const _statusInternalError = 5;
 const _statusNotReady = 6;
+const _statusTurnActive = 7;
 
-const _eventSubmitted = 1;
+const _eventThinking = 1;
+const _eventText = 2;
+const _eventCompleted = 3;
+const _eventFailed = 4;
+const _maxEventPayloadBytes = 32 * 1024;
 
 final class _TpCoreHandle extends Opaque {}
 
@@ -103,6 +108,12 @@ typedef _PollEventDart = int Function(
 typedef _DestroyNative = Int32 Function(Pointer<_TpCoreHandle> handle);
 typedef _DestroyDart = int Function(Pointer<_TpCoreHandle> handle);
 
+typedef _CancelNative = Int32 Function(
+  Pointer<_TpCoreHandle> handle,
+  Uint64 turnId,
+);
+typedef _CancelDart = int Function(Pointer<_TpCoreHandle> handle, int turnId);
+
 /// A non-sensitive category emitted when the Rust C ABI rejects a request.
 class ThinkPauseCoreException implements Exception {
   const ThinkPauseCoreException(this.code);
@@ -124,6 +135,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
     this._configure,
     this._submitPng,
     this._pollEvent,
+    this._cancel,
     this._destroy,
   );
 
@@ -140,6 +152,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
       library.lookupFunction<_PollEventNative, _PollEventDart>(
         'tp_core_poll_event',
       ),
+      library.lookupFunction<_CancelNative, _CancelDart>('tp_core_cancel'),
       library.lookupFunction<_DestroyNative, _DestroyDart>('tp_core_destroy'),
     );
   }
@@ -148,6 +161,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
   final _ConfigureDart _configure;
   final _SubmitPngDart _submitPng;
   final _PollEventDart _pollEvent;
+  final _CancelDart _cancel;
   final _DestroyDart _destroy;
   Pointer<_TpCoreHandle>? _handle;
 
@@ -195,6 +209,12 @@ class RiddleCoreFfi implements ThinkPauseCore {
   }
 
   @override
+  Future<void> cancel(int turnId) async {
+    final handle = _requireHandle();
+    _checkStatus(_cancel(handle, turnId));
+  }
+
+  @override
   Future<CoreEvent?> pollEvent() async {
     final handle = _requireHandle();
     return using((arena) {
@@ -206,7 +226,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
       Pointer<Uint8> payload = nullptr;
       if (status == _statusBufferTooSmall) {
         final length = requiredPayloadLength.value;
-        if (length <= 0) {
+        if (length <= 0 || length > _maxEventPayloadBytes) {
           throw const ThinkPauseCoreException('invalid_payload_length');
         }
         payload = arena<Uint8>(length);
@@ -220,8 +240,12 @@ class RiddleCoreFfi implements ThinkPauseCore {
       return CoreEvent(
         sequence: event.turnId,
         kind: _eventKind(event.kind),
-        text: payloadBytes.isEmpty ? null : utf8.decode(payloadBytes),
-        errorCode: event.kind == _eventSubmitted ? null : 'unknown_event',
+        text: event.kind == _eventText && payloadBytes.isNotEmpty
+            ? utf8.decode(payloadBytes)
+            : null,
+        errorCode: event.kind == _eventFailed && payloadBytes.isNotEmpty
+            ? utf8.decode(payloadBytes)
+            : null,
       );
     });
   }
@@ -288,7 +312,10 @@ class RiddleCoreFfi implements ThinkPauseCore {
   }
 
   static CoreEventKind _eventKind(int kind) => switch (kind) {
-        _eventSubmitted => CoreEventKind.submitted,
+        _eventThinking => CoreEventKind.thinking,
+        _eventText => CoreEventKind.textDelta,
+        _eventCompleted => CoreEventKind.completed,
+        _eventFailed => CoreEventKind.failed,
         _ => CoreEventKind.failed,
       };
 
@@ -305,6 +332,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
           'internal_error',
         ),
       _statusNotReady => throw const ThinkPauseCoreException('not_ready'),
+      _statusTurnActive => throw const ThinkPauseCoreException('turn_active'),
       _statusNoEvent => throw const ThinkPauseCoreException('unexpected_no_event'),
       _statusBufferTooSmall =>
         throw const ThinkPauseCoreException('unexpected_buffer_too_small'),

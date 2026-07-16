@@ -10,7 +10,7 @@ use std::ptr;
 use riddle_core::ffi::{
     tp_core_configure, tp_core_create, tp_core_destroy, tp_core_poll_event, tp_core_submit_png,
     TpByteSlice, TpCoreConfig, TpCoreEvent, TpCoreHandle, TP_CORE_API_VERSION, TP_EVENT_NONE,
-    TP_STATUS_INVALID_ARGUMENT, TP_STATUS_NO_EVENT, TP_STATUS_NOT_READY, TP_STATUS_OK,
+    TP_STATUS_CLOUD_DISABLED, TP_STATUS_INVALID_ARGUMENT, TP_STATUS_NO_EVENT, TP_STATUS_OK,
 };
 
 fn bytes(value: &'static [u8]) -> TpByteSlice {
@@ -171,19 +171,19 @@ fn png_submission_rejects_truncated_image_data_after_a_valid_header() {
 }
 
 #[test]
-fn phase_zero_reports_not_ready_instead_of_a_false_success_for_valid_pngs() {
+fn cloud_disabled_submission_rejects_a_valid_png_without_allocating_a_turn() {
     let mut handle: *mut TpCoreHandle = ptr::null_mut();
-    // SAFETY: The configuration is valid and copied into the handle.
-    assert_eq!(unsafe { tp_core_create(&enabled_config(), &mut handle) }, TP_STATUS_OK);
+    // SAFETY: Disabled cloud mode cannot start external I/O.
+    assert_eq!(unsafe { tp_core_create(&disabled_config(), &mut handle) }, TP_STATUS_OK);
     let png = valid_png();
     let mut turn_id = 0_u64;
 
-    // SAFETY: `png` is a valid PNG and remains readable for the call.
+    // SAFETY: `png` is valid and remains readable for the synchronous call.
     assert_eq!(
         unsafe { tp_core_submit_png(handle, png.as_ptr(), png.len(), &mut turn_id) },
-        TP_STATUS_NOT_READY
+        TP_STATUS_CLOUD_DISABLED
     );
-    assert_eq!(turn_id, 0, "Phase 0 must not allocate an unserviceable turn");
+    assert_eq!(turn_id, 0, "disabled cloud mode must not create a turn");
 
     // SAFETY: `handle` is destroyed exactly once.
     assert_eq!(unsafe { tp_core_destroy(handle) }, TP_STATUS_OK);
