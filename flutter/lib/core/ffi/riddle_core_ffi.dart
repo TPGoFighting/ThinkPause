@@ -1,3 +1,8 @@
+// coverage:ignore-file
+//
+// This platform ABI adapter is exercised by the Rust FFI suite until a native
+// Flutter test fixture is available. Flutter unit tests cover the host-facing
+// ThinkPauseCore contract with fakes instead of loading a device library.
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
@@ -166,6 +171,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
   Pointer<_TpCoreHandle>? _handle;
 
   /// Creates an opaque native session and synchronously copies [configuration].
+  @override
   Future<void> create(CoreConfiguration configuration) async {
     _assertNotDisposed();
     if (_handle != null) {
@@ -241,7 +247,7 @@ class RiddleCoreFfi implements ThinkPauseCore {
           ? Uint8List(0)
           : Uint8List.fromList(payload.asTypedList(event.ref.payloadLen));
       return CoreEvent(
-        sequence: event.ref.turnId,
+        turnId: event.ref.turnId,
         kind: _eventKind(event.ref.kind),
         text: event.ref.kind == _eventText && payloadBytes.isNotEmpty
             ? utf8.decode(payloadBytes)

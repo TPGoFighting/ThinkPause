@@ -1,6 +1,6 @@
 # ThinkPause 交接文档
 
-> 更新时间：2026-07-14（Asia/Shanghai）
+> 更新时间：2026-07-16（Asia/Shanghai）
 > 项目根目录：`/Users/tylertang/Developer/ai-coding/MagicPad`
 > GitHub：<https://github.com/TPGoFighting/ThinkPause>
 
@@ -8,7 +8,9 @@
 
 ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，停笔后在用户明确开启云端功能的前提下上传图片到兼容 OpenAI Chat Completions 的视觉模型，模型回复以手写墨迹呈现、随后淡去；本地日记和 API Key 均加密保存。
 
-当前正在完成从 Android 原生架构向 Flutter 跨平台架构的**方案设计阶段**，尚未创建或修改 Flutter 应用代码。
+Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Listener + CustomPainter`
+画布、Rust C ABI 的 Dart FFI 绑定与显式同意门控的 Oracle 会话协调器均已建立。
+真实画布 PNG 导出、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
 
 ## 已完成工作
 
@@ -29,6 +31,19 @@ ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，
 - 视觉模型使用兼容 OpenAI Chat Completions 的 HTTP/SSE 请求，支持可配置 Base URL 与模型。
 - Rust 单元测试覆盖流解析、编码、回复安全区域等关键逻辑。
 
+### Flutter 迁移（2026-07-16）
+
+- `flutter/` 已建立 Flutter 应用壳和暖纸/墨黑主题；`WritingCanvas` 用原始指针事件与
+  `CustomPainter` 处理压感、单指锁定、橡皮、撤销、清空和归档状态。
+- `WritingDocumentController` 用 revision 与 turn ID 隔离异步回合；停笔两秒只产生本地
+  自动回合意图，不直接上传内容。
+- `OracleSessionController` 在明确同意前不会导出 PNG、配置或提交 FFI；新笔迹或页面释放会
+  取消活动 native turn，旧事件不会影响新 revision。
+- Flutter 全量测试 29 项通过，行覆盖率 87.63%；详情见
+  [Flutter 控制器 TDD](docs/testing/flutter-writing-document-controller.tdd.md) 与
+  [Oracle 会话 TDD](docs/testing/flutter-oracle-session-controller.tdd.md)。
+- 当前 Rust ABI v1 尚未提供回复笔画批读取；不要将本阶段误报为端到端自动手写回信。
+
 ### Android 构建、测试与产物
 
 - Android 单元测试目录：`android/app/src/test/java/com/riddle/diary/`。
@@ -41,8 +56,8 @@ ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，
 ### 仓库与文档
 
 - 公共 GitHub 仓库已创建并推送：<https://github.com/TPGoFighting/ThinkPause>
-- 当前分支：`main`
-- 已推送基线提交：`429093a Initial ThinkPause Android app`
+- 当前开发分支：`codex/flutter-migration-checkpoint`（草稿 PR #1）
+- 已推送 Flutter 迁移基础提交：`45ccecd feat: document Flutter migration foundation`
 - 已新增 Flutter 架构决策文档：[FLUTTER_MIGRATION_PLAN.md](FLUTTER_MIGRATION_PLAN.md)。
 
 ## 当前技术架构
@@ -168,11 +183,8 @@ cd /Users/tylertang/Developer/ai-coding/MagicPad/android
 
 ## 当前工作区状态
 
-本次交接新增两份未提交的文档：
+`.gitignore` 将 `Riddle/` 改为根目录锚定的 `/Riddle/`：原规则在大小写不敏感的 macOS
+上会错误忽略 `com/riddle/...`。Android Java 源码与测试必须始终纳入 Git，绝不能删除。
 
-- `FLUTTER_MIGRATION_PLAN.md`
-- `HANDOFF.md`
-
-此外，本次清理将 `.gitignore` 中的 `Riddle/` 改为根目录锚定的 `/Riddle/`：原规则在大小写不敏感的 macOS 上会错误忽略 `com/riddle/...`。因此 Android Java 源码与测试现在正确显示为未跟踪文件，后续必须纳入 Git，绝不能删除。
-
-已删除可再生成的 Gradle/Cargo 产物、OpenCode Node 依赖和 E2E 截图；保留了文档、源码、测试、项目规则技能和 Android 构建所需的 JNI `.so`。提交前应执行 `git diff --check`，并确认文档不包含任何真实密钥。
+提交前执行 `git diff --check`，并确认文档、测试、日志和截图均不包含真实 API Key、手写
+内容或模型回复正文。

@@ -5,6 +5,9 @@ import 'riddle_core_ffi.dart';
 
 /// Boundary used by Flutter features and implemented by the polling C ABI.
 abstract interface class ThinkPauseCore {
+  /// Creates the isolate-confined native handle with copied configuration.
+  Future<void> create(CoreConfiguration configuration);
+
   /// Replaces the configuration for this core instance without global state.
   Future<void> configure(CoreConfiguration configuration);
 
@@ -24,6 +27,13 @@ abstract interface class ThinkPauseCore {
 /// Safe local placeholder while the native ABI does not exist.
 class UnavailableThinkPauseCore implements ThinkPauseCore {
   @override
+  Future<void> create(CoreConfiguration configuration) {
+    return Future<void>.error(
+      UnsupportedError('The ThinkPause native core is not linked yet.'),
+    );
+  }
+
+  @override
   Future<void> configure(CoreConfiguration configuration) {
     return Future<void>.error(
       UnsupportedError('The ThinkPause native core is not linked yet.'),
@@ -42,9 +52,9 @@ class UnavailableThinkPauseCore implements ThinkPauseCore {
 
   @override
   Future<CoreEvent?> pollEvent() async => const CoreEvent(
-    sequence: 0,
-    kind: CoreEventKind.idle,
-  );
+        turnId: 0,
+        kind: CoreEventKind.idle,
+      );
 
   @override
   Future<int> submitPage(PageSubmission submission) {

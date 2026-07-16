@@ -39,14 +39,19 @@ class ReplyStroke {
 /// A single event returned by `tp_core_poll_event`.
 class CoreEvent {
   const CoreEvent({
-    required this.sequence,
+    required this.turnId,
     required this.kind,
     this.text,
     this.strokes = const [],
     this.errorCode,
   });
 
-  final int sequence;
+  /// Native turn identifier. Events from older turns must be ignored.
+  final int turnId;
+
+  /// Backward-compatible alias retained while consumers migrate to [turnId].
+  @Deprecated('Use turnId; this field was never an event sequence.')
+  int get sequence => turnId;
   final CoreEventKind kind;
   final String? text;
   final List<ReplyStroke> strokes;

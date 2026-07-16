@@ -194,6 +194,22 @@ class WritingDocumentController extends ChangeNotifier {
     return true;
   }
 
+  /// Records a safe, generic failure before a native turn identifier exists.
+  ///
+  /// This only affects the matching current revision, so an export or submit
+  /// error cannot overwrite the state of newer user handwriting.
+  bool markNoResponseForRevision({required int revision}) {
+    if (_activeTurnId != null ||
+        _userStrokes.isEmpty ||
+        revision != _revision) {
+      return false;
+    }
+    _replyStrokes.clear();
+    _oracleState = OracleState.noResponse;
+    notifyListeners();
+    return true;
+  }
+
   void _commitUserInkChange() {
     _autoOracleTimer?.cancel();
     _autoOracleDeliveredRevision = null;
