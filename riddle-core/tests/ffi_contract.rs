@@ -10,7 +10,7 @@ use std::ptr;
 use riddle_core::ffi::{
     tp_core_configure, tp_core_create, tp_core_destroy, tp_core_poll_event, tp_core_submit_png,
     TpByteSlice, TpCoreConfig, TpCoreEvent, TpCoreHandle, TP_CORE_API_VERSION, TP_EVENT_NONE,
-    TP_STATUS_INVALID_ARGUMENT, TP_STATUS_NO_EVENT, TP_STATUS_OK,
+    TP_STATUS_INVALID_ARGUMENT, TP_STATUS_NO_EVENT, TP_STATUS_NOT_READY, TP_STATUS_OK,
 };
 
 fn bytes(value: &'static [u8]) -> TpByteSlice {
@@ -125,6 +125,84 @@ fn png_submission_rejects_empty_and_malformed_host_bytes_before_starting_a_turn(
 }
 
 #[test]
+fn png_submission_rejects_a_signature_without_a_valid_png_payload() {
+    let mut handle: *mut TpCoreHandle = ptr::null_mut();
+    // SAFETY: The configuration is valid and copied into the handle.
+    assert_eq!(unsafe { tp_core_create(&enabled_config(), &mut handle) }, TP_STATUS_OK);
+
+    let signature_only = b"\x89PNG\r\n\x1a\n";
+    let mut turn_id = 42_u64;
+    // SAFETY: The byte slice stays valid through this synchronous call.
+    assert_eq!(
+        unsafe {
+            tp_core_submit_png(
+                handle,
+                signature_only.as_ptr(),
+                signature_only.len(),
+                &mut turn_id,
+            )
+        },
+        TP_STATUS_INVALID_ARGUMENT
+    );
+    assert_eq!(turn_id, 0, "rejected PNG must clear a stale turn id");
+
+    // SAFETY: `handle` is destroyed exactly once.
+    assert_eq!(unsafe { tp_core_destroy(handle) }, TP_STATUS_OK);
+}
+
+#[test]
+fn png_submission_rejects_truncated_image_data_after_a_valid_header() {
+    let mut handle: *mut TpCoreHandle = ptr::null_mut();
+    // SAFETY: The configuration is valid and copied into the handle.
+    assert_eq!(unsafe { tp_core_create(&enabled_config(), &mut handle) }, TP_STATUS_OK);
+    let png = valid_png();
+    let truncated = &png[..png.len() - 1];
+    let mut turn_id = 7_u64;
+
+    // SAFETY: The truncated byte slice remains valid for this synchronous call.
+    assert_eq!(
+        unsafe { tp_core_submit_png(handle, truncated.as_ptr(), truncated.len(), &mut turn_id) },
+        TP_STATUS_INVALID_ARGUMENT
+    );
+    assert_eq!(turn_id, 0);
+
+    // SAFETY: `handle` is destroyed exactly once.
+    assert_eq!(unsafe { tp_core_destroy(handle) }, TP_STATUS_OK);
+}
+
+#[test]
+fn phase_zero_reports_not_ready_instead_of_a_false_success_for_valid_pngs() {
+    let mut handle: *mut TpCoreHandle = ptr::null_mut();
+    // SAFETY: The configuration is valid and copied into the handle.
+    assert_eq!(unsafe { tp_core_create(&enabled_config(), &mut handle) }, TP_STATUS_OK);
+    let png = valid_png();
+    let mut turn_id = 0_u64;
+
+    // SAFETY: `png` is a valid PNG and remains readable for the call.
+    assert_eq!(
+        unsafe { tp_core_submit_png(handle, png.as_ptr(), png.len(), &mut turn_id) },
+        TP_STATUS_NOT_READY
+    );
+    assert_eq!(turn_id, 0, "Phase 0 must not allocate an unserviceable turn");
+
+    // SAFETY: `handle` is destroyed exactly once.
+    assert_eq!(unsafe { tp_core_destroy(handle) }, TP_STATUS_OK);
+}
+
+#[test]
+fn invalid_handle_submission_clears_a_stale_turn_id() {
+    let png = valid_png();
+    let mut turn_id = 99_u64;
+
+    // SAFETY: The null handle is intentionally invalid; remaining pointers are valid.
+    assert_eq!(
+        unsafe { tp_core_submit_png(ptr::null_mut(), png.as_ptr(), png.len(), &mut turn_id) },
+        TP_STATUS_INVALID_ARGUMENT
+    );
+    assert_eq!(turn_id, 0);
+}
+
+#[test]
 fn polling_an_idle_instance_returns_no_event_without_allocating_a_payload() {
     let mut handle: *mut TpCoreHandle = ptr::null_mut();
     // SAFETY: Disabled cloud mode gives this test an instance that cannot start I/O.
@@ -158,4 +236,19 @@ fn polling_an_idle_instance_returns_no_event_without_allocating_a_payload() {
 
     // SAFETY: `handle` is destroyed exactly once.
     assert_eq!(unsafe { tp_core_destroy(handle) }, TP_STATUS_OK);
+}
+
+fn valid_png() -> Vec<u8> {
+    // A real 1×1 RGBA PNG keeps this contract independent from a hand-copied
+    // fixture whose image data or CRC could accidentally be malformed.
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, 1, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("test PNG header");
+    writer
+        .write_image_data(&[0x28, 0x23, 0x1f, 0xff])
+        .expect("test PNG pixels");
+    drop(writer);
+    bytes
 }
