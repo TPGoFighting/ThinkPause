@@ -29,3 +29,8 @@ riddle-data/
 .agents/
 .opencode/
 .scratch/
+
+# Flutter generated iOS integration files.
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh

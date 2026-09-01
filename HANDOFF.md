@@ -10,7 +10,8 @@ ThinkPause 的 Android 原生 Demo 已端到端跑通：用户手写当前页，
 
 Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Listener + CustomPainter`
 画布、Rust C ABI 的 Dart FFI 绑定与显式同意门控的 Oracle 会话协调器均已建立。
-真实画布 PNG 导出、本地 Oracle 写作页 composition 与可观察授权边界已完成；真实访问仓库、FFI v2 回复笔画读取、代理、设置和日记库仍待后续小步完成。
+真实画布 PNG 导出、本地 Oracle 写作页 composition、可观察授权边界与 FFI 回复笔画批读取
+已完成；真实访问仓库、回复安全区域规划、代理、设置和日记库仍待后续小步完成。
 
 ## 已完成工作
 
@@ -54,7 +55,11 @@ Flutter Android 迁移已进入实现：本地书写控制器、纯 Flutter `Lis
   [画布 PNG 导出器 TDD](docs/testing/flutter-canvas-page-submission-exporter.tdd.md) 与
   [Oracle 写作页装配 TDD](docs/testing/flutter-oracle-writing-composition.tdd.md) 与
   [可观察授权 TDD](docs/testing/flutter-observable-oracle-access.tdd.md)。
-- 当前 Rust ABI v1 尚未提供回复笔画批读取；不要将本阶段误报为端到端自动手写回信。
+- Rust ABI v2 现已以可选 capability 提供回复笔画批读取：worker 的 `Event::Ink` 在 Rust 内
+  转为有界 `READY` 笔画批，不再跨 FFI 暴露模型回复明文；Flutter 绑定读取后归入既有
+  `replyStrokes` 事件。详情见
+  [Phase 5A FFI 批读取](docs/migration/phase-5-reply-stroke-batch-transport.md)。当前居中
+  规划尚未接收用户笔迹安全边界，不应把它误报为完整真机手写回信体验。
 - 授权访问仓库目前是拉取式：页面在父级替换仓库时会调用 `invalidateAccess()` 取消活动回合
   并保留用户笔迹；同一仓库实例的撤回会在下一次轮询前按版本失效。设置页仍应新增撤回通知，
   以避免等待一个轮询周期。
@@ -128,13 +133,14 @@ flowchart LR
 
 ### 建议下一主线：Flutter Android 迁移（先不做 Web）
 
-#### 下一小步：完成可撤回授权与 Rust FFI v2（先不接真实网络）
+#### 下一小步：回复安全区域规格与动态库集成（先不接真实网络）
 
-1. 将 `OracleAccessRepository` 扩展为可观察的授权/配置变化边界，并在会话中实现
-   `invalidateAccess()`：撤回时取消活动回合、清除未完成回复、忽略旧事件；先补 fake 测试。
-2. 设计 Rust FFI v2 回复笔画批读取与受限事件边界，完成 Rust 单元测试和 Dart FFI fake。
-3. 以本地 HTTPS/SSE mock 做 Flutter 集成验证；在真实访问仓库与安全存储完成前，不接入
-   `ThinkPauseApp`。
+1. 抽出不依赖 `diary.rs` 固定屏幕尺寸的纯 Rust 回复规划器，令 Flutter 通过 FFI 提交安全页
+   规格与用户笔迹边界；保持回复笔画有限且归一化。
+2. 用本地 HTTPS/SSE mock 构建 Rust 动态库，验证真实 `Event::Ink → READY → take → completed`
+   顺序，并在 Flutter 侧加载动态库而非只依赖 fake。
+3. 为多批回复、授权撤回、revision 变化和页面释放补 Flutter 集成测试；在真实访问仓库与
+   安全存储完成前，不接入 `ThinkPauseApp`。
 
 #### 后续：先抽离跨平台 Rust 核心
 
