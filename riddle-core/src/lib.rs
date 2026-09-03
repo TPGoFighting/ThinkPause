@@ -19,6 +19,7 @@
 //! drives these pieces. See PLAN-verify-core.md.
 
 pub mod diary;
+pub mod ffi;
 pub mod fb;
 pub mod frame;
 pub mod guide;
